@@ -1,6 +1,6 @@
 import { HttpClient } from '../../core/http/client';
 import { FakeTransport, stubAuth } from '../../testing/fakes';
-import { callAgentModel } from './agent-model';
+import { type AgentConversationMessage, callAgentModel } from './agent-model';
 import { claudeGenerateText } from './claude';
 import { geminiGenerateText } from './gemini';
 import { mistralGenerateText } from './mistral';
@@ -113,9 +113,72 @@ describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s'
   });
 });
 
-it('an OpenAI step starts on gpt-6-luna', () => {
-  expect(openaiGenerateText.props.model).toMatchObject({ defaultValue: 'gpt-6-luna' });
-  expect(openaiGenerateText.props.model.options).toContainEqual({ label: 'gpt-6-luna', value: 'gpt-6-luna' });
+it('an OpenAI step starts on gpt-6-luna, and offers gpt-6-sol too', () => {
+  const { defaultValue, options } = openaiGenerateText.props.model;
+  expect(defaultValue).toBe('gpt-6-luna');
+  expect((options as unknown[]).slice(0, 2)).toEqual([
+    { label: 'gpt-6-luna', value: 'gpt-6-luna' },
+    { label: 'gpt-6-sol', value: 'gpt-6-sol' },
+  ]);
+});
+
+it('gpt-6-sol runs without reasoning, and nothing takes over from it', async () => {
+  const answer = { choices: [{ message: { content: 'hi' }, finish_reason: 'stop' }] };
+  const transport = new FakeTransport(() => ({ status: 200, headers: {}, data: answer }));
+  jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-06-01T00:00:00Z'));
+  const props = { prompt: 'x', model: 'gpt-6-sol' };
+  const out = await openaiGenerateText.execute({
+    auth: stubAuth(transport, 'apiKey'),
+    http: new HttpClient(),
+    props,
+  });
+  expect(out.model).toBe('gpt-6-sol');
+  expect(transport.requests[0]!.body).toMatchObject({ model: 'gpt-6-sol', reasoning_effort: 'none' });
+});
+
+it('an agent whose saved model is turned off between two turns goes on with the same conversation', async () => {
+  const call = { id: 'c1', type: 'function', function: { name: 'pay', arguments: '{"amount":1}' } };
+  const answers = [
+    { choices: [{ message: { content: null, tool_calls: [call] }, finish_reason: 'tool_calls' }] },
+    { choices: [{ message: { content: 'Paid.' }, finish_reason: 'stop' }] },
+  ];
+  const transport = new FakeTransport(() => ({ status: 200, headers: {}, data: answers.shift() }));
+  const now = jest.spyOn(Date, 'now');
+  const messages: AgentConversationMessage[] = [{ role: 'user', content: 'Pay the invoice.' }];
+  const turn = () =>
+    callAgentModel(
+      {
+        provider: 'openai',
+        model: 'gpt-4o',
+        system: '',
+        messages,
+        tools: [{ name: 'pay', description: 'Pay.', parameters: { type: 'object' } }],
+      },
+      stubAuth(transport, 'apiKey'),
+      new HttpClient(),
+    );
+
+  now.mockReturnValue(Date.parse('2027-01-13T23:59:00Z'));
+  const { toolCalls } = await turn();
+  messages.push(
+    { role: 'assistant', content: '', toolCalls },
+    { role: 'tool', toolCallId: 'c1', content: 'done' },
+  );
+  now.mockReturnValue(Date.parse('2027-01-14T00:01:00Z'));
+  expect(await turn()).toMatchObject({ text: 'Paid.', toolCalls: [] });
+
+  expect(transport.requests.map(({ body }) => body)).toMatchObject([
+    { model: 'gpt-4o' },
+    {
+      model: 'gpt-6-luna',
+      reasoning_effort: 'none',
+      messages: [
+        { role: 'user', content: 'Pay the invoice.' },
+        { role: 'assistant', content: null, tool_calls: [call] },
+        { role: 'tool', tool_call_id: 'c1', content: 'done' },
+      ],
+    },
+  ]);
 });
 
 it("a Mistral agent's request keeps Mistral's own token limit and no reasoning setting", async () => {

@@ -214,6 +214,29 @@ function liveSuite({ provider, model, key, thinks, temperature, refuses }: Suite
 liveDescribe('agent model — live', () => {
   SUITES.forEach(liveSuite);
 
+  const openaiKey = process.env.OPENAI_API_KEY;
+  (openaiKey ? it : it.skip)(
+    'openai gpt-6-sol calls a tool, with a temperature',
+    async () => {
+      const turn = await callAgentModel(
+        {
+          provider: 'openai',
+          model: 'gpt-6-sol',
+          system: '',
+          messages: [{ role: 'user', content: 'Call get_weather for Paris.' }],
+          tools: [WEATHER],
+          temperature: 0.2,
+          maxTokens: 1_024,
+        },
+        createDirectAuth(agentModelAuth.openai, { type: 'apiKey', value: openaiKey ?? '' }),
+        new HttpClient(),
+      );
+      console.log(`live: openai gpt-6-sol → ${turn.toolCalls.length} calls`);
+      expect(turn.toolCalls[0]).toMatchObject({ name: 'get_weather' });
+    },
+    TIMEOUT,
+  );
+
   it('says which vendors it tested', () => {
     reportLive(Object.fromEntries(SUITES.map(({ provider, model, key }) => [`${provider} ${model}`, key])));
   });
