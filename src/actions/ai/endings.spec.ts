@@ -128,6 +128,7 @@ describe('an agent turn is used only when it ended as a whole answer', () => {
   it.each(FINISHED)('%s, %s: the calls and the text are returned', async (provider, reason) => {
     const turn = await agent(provider, () => ok(response(provider, reason, { text: 'Paying.', call: true })));
     expect(turn).toEqual({
+      model: PROVIDERS[provider].model,
       text: 'Paying.',
       toolCalls: [{ id: 'c1', name: 'pay', input: { amount: 1 } }],
     });
@@ -191,26 +192,47 @@ describe('an agent turn is used only when it ended as a whole answer', () => {
     const empty = (provider: AgentProvider, reason: string | undefined) =>
       agent(provider, () => ok(response(provider, reason, {})), paid);
 
-    it('claude may end its turn with nothing to add', async () => {
-      expect(await empty('claude', 'end_turn')).toEqual({ toolCalls: [] });
+    it.each([
+      ['claude', 'end_turn'],
+      ['gemini', 'STOP'],
+      ['mistral', 'stop'],
+      ['openai', 'stop'],
+    ] as const)('%s, %s: may end its turn with nothing to add', async (provider, reason) => {
+      expect(await empty(provider, reason)).toEqual({ model: PROVIDERS[provider].model, toolCalls: [] });
+      const asked: AgentConversationMessage[] = [...paid, { role: 'user', content: 'And the next one?' }];
+      await expect(agent(provider, () => ok(response(provider, reason, {})), asked)).rejects.toMatchObject(
+        failure(`${provider}: the model ended its turn with no text and no tool call`),
+      );
+    });
+
+    it('gemini: a turn that only thought has nothing to add either', async () => {
+      const parts = [{ text: 'Nothing to say.', thought: true, thoughtSignature: 'sig' }];
+      const said = { candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }] };
+      expect(await agent('gemini', () => ok(said), paid)).toEqual({
+        model: PROVIDERS.gemini.model,
+        toolCalls: [],
+        replay: { provider: 'gemini', content: parts },
+      });
     });
 
     it.each([
       ['claude', undefined, 'the model ended its turn with no text and no tool call'],
       ['claude', 'refusal', 'the model refused to answer'],
       ['claude', 'pause_turn', 'the model stopped before its answer was complete (pause_turn)'],
-      ['gemini', 'STOP', 'the model ended its turn with no text and no tool call'],
-      ['mistral', 'stop', 'the model ended its turn with no text and no tool call'],
-      ['openai', 'stop', 'the model ended its turn with no text and no tool call'],
+      ['claude', 'tool_use', 'the model ended its turn with no text and no tool call'],
+      ['gemini', undefined, 'the model ended its turn with no text and no tool call'],
+      [
+        'gemini',
+        'MALFORMED_FUNCTION_CALL',
+        'the model stopped before its answer was complete (MALFORMED_FUNCTION_CALL)',
+      ],
+      ['mistral', undefined, 'the model ended its turn with no text and no tool call'],
+      ['mistral', 'tool_calls', 'the model ended its turn with no text and no tool call'],
+      ['openai', undefined, 'the model ended its turn with no text and no tool call'],
+      ['openai', 'tool_calls', 'the model ended its turn with no text and no tool call'],
+      ['openai', 'content_filter', 'the model refused to answer (content_filter)'],
     ] as const)('%s, %s: an empty turn still fails', async (provider, reason, message) => {
       await expect(empty(provider, reason)).rejects.toMatchObject(failure(`${provider}: ${message}`));
-    });
-
-    it('claude: an empty end_turn that answers the person still fails', async () => {
-      const asked: AgentConversationMessage[] = [...paid, { role: 'user', content: 'And the next one?' }];
-      await expect(
-        agent('claude', () => ok(response('claude', 'end_turn', {})), asked),
-      ).rejects.toMatchObject(failure('claude: the model ended its turn with no text and no tool call'));
     });
   });
 
@@ -309,6 +331,7 @@ describe('a Mistral model that reasons answers in chunks', () => {
     const tool_calls = [{ id: 'c1', type: 'function', function: { name: 'pay', arguments: '{}' } }];
     const turn = await agent('mistral', () => answer(chunks, { tool_calls }, 'tool_calls'));
     expect(turn).toEqual({
+      model: PROVIDERS.mistral.model,
       text: 'Go to Paris.',
       toolCalls: [{ id: 'c1', name: 'pay', input: {} }],
       replay: { provider: 'mistral', content: chunks },
@@ -336,7 +359,7 @@ describe('a Mistral model that reasons answers in chunks', () => {
   });
 
   it('a plain answer carries no replay', async () => {
-    expect(await agent('mistral', () => answer('Done.'))).toEqual({ text: 'Done.', toolCalls: [] });
+    expect(await agent('mistral', () => answer('Done.'))).toMatchObject({ text: 'Done.', toolCalls: [] });
   });
 });
 

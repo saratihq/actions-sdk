@@ -1171,6 +1171,7 @@ describe('callAgentModel — gemini thought signatures go back in the exact part
       fnCall('Tokyo', 'fc_t'),
     ]);
     expect(await parseTurn('gemini', response)).toStrictEqual({
+      model: ECHO_MODEL.gemini,
       toolCalls: [
         { id: 'fc_p', name: 'get_weather', input: { location: 'Paris' } },
         { id: 'fc_t', name: 'get_weather', input: { location: 'Tokyo' } },
@@ -1248,6 +1249,7 @@ describe('callAgentModel — claude thinking blocks go back unmodified', () => {
       toolUse('toolu_p', 'Paris'),
     ]);
     expect(await parseTurn('claude', response)).toStrictEqual({
+      model: ECHO_MODEL.claude,
       text: 'Let me check.',
       toolCalls: [{ id: 'toolu_p', name: 'get_weather', input: { location: 'Paris' } }],
       replay: { provider: 'claude', content: rawClaude(response) },
@@ -1322,6 +1324,7 @@ describe('callAgentModel — a final answer that carries reasoning state keeps i
     '%s: a text-only turn records its replay and goes back as returned',
     async (provider, response, raw, sent) => {
       expect(await parseTurn(provider, response)).toStrictEqual({
+        model: ECHO_MODEL[provider],
         text: 'Go to Paris.',
         toolCalls: [],
         replay: { provider, content: raw },
@@ -1426,7 +1429,8 @@ describe('callAgentModel — a reasoning-free turn parses and goes back byte-for
   ] as const)(
     '%s, %s: no `replay` key, the same parse and the same next body',
     async (provider, _, response, golden) => {
-      const turn = await parseTurn(provider, response);
+      const { model, ...turn } = await parseTurn(provider, response);
+      expect(model).toBe(ECHO_MODEL[provider]);
       expect(turn).not.toHaveProperty('replay');
       expect(JSON.stringify({ parsed: turn, body: await echoTrip(provider, [response]) })).toBe(
         JSON.stringify(golden),

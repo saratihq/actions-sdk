@@ -4,6 +4,7 @@ import { asArray, asRecord } from '../json';
 import { openaiSettings } from '../openai';
 import {
   answeredCalls,
+  answersToolResults,
   boundToolChoice,
   completedTurn,
   normalizeUsage,
@@ -99,8 +100,9 @@ function buildBody(provider: ChatProvider, req: AgentModelRequest): JsonValue {
   };
 }
 
-function parseResponse(provider: ChatProvider, data: unknown): AgentModelResult {
-  const message = asRecord(firstChoice(data)?.message);
+function parseResponse(provider: ChatProvider, data: unknown, req?: AgentModelRequest): AgentModelResult {
+  const choice = firstChoice(data);
+  const message = asRecord(choice?.message);
   if (!message) throwNoTurn(provider);
   const drafts: ToolCallDraft[] = [];
   for (const raw of asArray(message.tool_calls) ?? []) {
@@ -116,12 +118,14 @@ function parseResponse(provider: ChatProvider, data: unknown): AgentModelResult 
   const usage = normalizeUsage(data, 'usage', 'prompt_tokens', 'completion_tokens', 'total_tokens');
   const thought = asArray(message.content)?.some((chunk) => asRecord(chunk)?.type === 'thinking') ?? false;
   const replay = thought ? { provider, content: message.content as JsonValue } : undefined;
-  return completedTurn(provider, chatCompletionEnding(data), {
+  const turn: AgentModelResult = {
     ...(text ? { text } : {}),
     toolCalls,
     ...(usage ? { usage } : {}),
     ...(replay ? { replay } : {}),
-  });
+  };
+  const mayBeEmpty = choice?.finish_reason === 'stop' && answersToolResults(req);
+  return completedTurn(provider, chatCompletionEnding(data), turn, mayBeEmpty);
 }
 
 /** Build one provider's chat-completions adapter. */
@@ -129,7 +133,7 @@ function chatCompletionsAdapter(provider: ChatProvider, url: string): AgentModel
   return {
     buildUrl: () => url,
     buildBody: (req) => buildBody(provider, req),
-    parseResponse: (data) => parseResponse(provider, data),
+    parseResponse: (data, req) => parseResponse(provider, data, req),
   };
 }
 

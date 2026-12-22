@@ -21,12 +21,20 @@ export function throwNoTurn(label: string): never {
   });
 }
 
-/** The turn when it ended as a whole answer; one cut off, refused or empty fails, so none of its calls runs. */
+/** Whether the turn answers tool results: a model may end it with nothing to add to them. */
+export function answersToolResults(req: AgentModelRequest | undefined): boolean {
+  return req?.messages.at(-1)?.role === 'tool';
+}
+
+/**
+ * The turn when it ended as a whole answer; one cut off or refused fails, so none of its calls runs. An empty one
+ * fails too unless `mayBeEmpty`, for a failed step is run again, and the tools with it.
+ */
 export function completedTurn(
   label: string,
   ending: Ending,
   turn: AgentModelResult,
-  mayBeEmpty = false,
+  mayBeEmpty: boolean,
 ): AgentModelResult {
   const wrote = turn.toolCalls.length > 0 || Boolean(turn.text?.trim());
   if (ending.kind === 'finished' && (wrote || mayBeEmpty)) return turn;
