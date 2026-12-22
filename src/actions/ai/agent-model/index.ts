@@ -52,7 +52,7 @@ export async function callAgentModel(
     body: adapter.buildBody(req),
     timeoutMs: TIMEOUT_MS[req.provider],
   });
-  return adapter.parseResponse(data);
+  return adapter.parseResponse(data, req);
 }
 
 /** The four provider adapters, exposed for targeted testing / advanced binding. */

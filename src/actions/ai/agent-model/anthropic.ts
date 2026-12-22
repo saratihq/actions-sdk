@@ -87,7 +87,12 @@ function isReasoning(block: unknown): boolean {
   return typeof type === 'string' && REASONING_BLOCKS.has(type);
 }
 
-function parseResponse(data: unknown): AgentModelResult {
+// Claude can end its turn on tool results with nothing to add to them.
+function endedOnToolResults(data: unknown, req: AgentModelRequest | undefined): boolean {
+  return asRecord(data)?.stop_reason === 'end_turn' && req?.messages.at(-1)?.role === 'tool';
+}
+
+function parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult {
   const content = asArray(asRecord(data)?.content);
   if (!content) throwNoTurn('claude');
   const textParts: string[] = [];
@@ -106,12 +111,13 @@ function parseResponse(data: unknown): AgentModelResult {
   const replay = content.some(isReasoning)
     ? { provider: 'claude' as const, content: content as JsonValue }
     : undefined;
-  return completedTurn('claude', claudeEnding(data), {
+  const turn: AgentModelResult = {
     ...(text ? { text } : {}),
     toolCalls,
     ...(usage ? { usage } : {}),
     ...(replay ? { replay } : {}),
-  });
+  };
+  return completedTurn('claude', claudeEnding(data), turn, endedOnToolResults(data, req));
 }
 
 /** The Anthropic tool-aware adapter. */

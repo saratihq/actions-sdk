@@ -182,6 +182,38 @@ describe('an agent turn is used only when it ended as a whole answer', () => {
     },
   );
 
+  describe('after a tool result', () => {
+    const paid: AgentConversationMessage[] = [
+      { role: 'user', content: 'Pay the invoice.' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'pay', input: {} }] },
+      { role: 'tool', toolCallId: 'c1', content: 'paid' },
+    ];
+    const empty = (provider: AgentProvider, reason: string | undefined) =>
+      agent(provider, () => ok(response(provider, reason, {})), paid);
+
+    it('claude may end its turn with nothing to add', async () => {
+      expect(await empty('claude', 'end_turn')).toEqual({ toolCalls: [] });
+    });
+
+    it.each([
+      ['claude', undefined, 'the model ended its turn with no text and no tool call'],
+      ['claude', 'refusal', 'the model refused to answer'],
+      ['claude', 'pause_turn', 'the model stopped before its answer was complete (pause_turn)'],
+      ['gemini', 'STOP', 'the model ended its turn with no text and no tool call'],
+      ['mistral', 'stop', 'the model ended its turn with no text and no tool call'],
+      ['openai', 'stop', 'the model ended its turn with no text and no tool call'],
+    ] as const)('%s, %s: an empty turn still fails', async (provider, reason, message) => {
+      await expect(empty(provider, reason)).rejects.toMatchObject(failure(`${provider}: ${message}`));
+    });
+
+    it('claude: an empty end_turn that answers the person still fails', async () => {
+      const asked: AgentConversationMessage[] = [...paid, { role: 'user', content: 'And the next one?' }];
+      await expect(
+        agent('claude', () => ok(response('claude', 'end_turn', {})), asked),
+      ).rejects.toMatchObject(failure('claude: the model ended its turn with no text and no tool call'));
+    });
+  });
+
   it('gemini: a thought is not an answer', async () => {
     const parts = [{ text: 'Weighing it up', thought: true }];
     await expect(

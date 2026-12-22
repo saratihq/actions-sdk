@@ -22,9 +22,14 @@ export function throwNoTurn(label: string): never {
 }
 
 /** The turn when it ended as a whole answer; one cut off, refused or empty fails, so none of its calls runs. */
-export function completedTurn(label: string, ending: Ending, turn: AgentModelResult): AgentModelResult {
+export function completedTurn(
+  label: string,
+  ending: Ending,
+  turn: AgentModelResult,
+  mayBeEmpty = false,
+): AgentModelResult {
   const wrote = turn.toolCalls.length > 0 || Boolean(turn.text?.trim());
-  if (ending.kind === 'finished' && wrote) return turn;
+  if (ending.kind === 'finished' && (wrote || mayBeEmpty)) return turn;
   throw unfinished(label, ending, { wrote, canRaise: false });
 }
 
