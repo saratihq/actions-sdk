@@ -163,7 +163,7 @@ export const slugify = defineAction({
   props: { text: shortText({ label: 'Text', required: true }) },
   run: ({ props }): Promise<SlugifyResult> => {
     const slug = props.text
-      .normalize('NFKD')
+      .replace(/[\u0080-\u{10ffff}]/gu, (char) => char.normalize('NFKD')) // one character at a time, in one pass
       .replace(/[\u0300-\u036f]/g, '') // strip combining diacritics
       .toLowerCase()
       .trim()

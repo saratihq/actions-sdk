@@ -8,6 +8,7 @@ import { type CredentialScope, credentialScope } from './credential-scope';
 import { encodeForm } from './form';
 import { guardedFetch } from './guarded-fetch';
 import { encodeMultipart } from './multipart';
+import { readQuery } from './query';
 import {
   appendQuery,
   FORM,
@@ -314,11 +315,20 @@ function changedHeaders(before: Record<string, string>, after: Record<string, st
 
 function changedParams(before: string, after: string): string[] {
   if (before === after) return [];
-  const was = new URL(before).searchParams;
-  const now = new URL(after).searchParams;
-  return [...new Set(now.keys())].filter(
-    (name) => was.getAll(name).join('\n') !== now.getAll(name).join('\n'),
-  );
+  const was = valuesByParam(before);
+  return [...valuesByParam(after)]
+    .filter(([name, values]) => values.join('\n') !== (was.get(name) ?? []).join('\n'))
+    .map(([name]) => name);
+}
+
+function valuesByParam(url: string): Map<string, string[]> {
+  const byName = new Map<string, string[]>();
+  for (const [name, value] of readQuery(new URL(url).search)) {
+    const values = byName.get(name);
+    if (values) values.push(value);
+    else byName.set(name, [value]);
+  }
+  return byName;
 }
 
 /** Parse a response body: JSON when the content-type says so, else the raw text. */

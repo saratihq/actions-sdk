@@ -305,6 +305,7 @@ describe('guardedFetch — request shape and failures', () => {
       'header "x-api-key" has a line break',
     ],
     ['a value outside Latin-1', { 'x-title': 'Café — smart' }, 'header "x-title" has a line break'],
+    ['a value with a NUL', { 'x-title': 'a\0b' }, 'header "x-title" has a line break'],
     [
       'a name that is not a token',
       { 'my header: sk_live_secret': 'x' },

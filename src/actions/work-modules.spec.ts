@@ -64,6 +64,22 @@ describe('work modules', () => {
     expect(building.map(({ path }) => path)).toEqual(['actions/rss/feed.ts']);
   });
 
+  // `url.searchParams` and `normalize()` on a whole text take more than one pass over a person's data.
+  it('leave reading an address to readQuery, and normalize one character at a time', () => {
+    const using = (use: RegExp): string[] =>
+      sources
+        .flatMap(({ path, text }) => [...text.matchAll(use)].map(([found]) => `${path}: ${found}`))
+        .sort();
+    expect(using(/\.searchParams\b/g)).toEqual([]);
+    expect(using(/new URLSearchParams\([^)]*\)/g)).toEqual([
+      'core/http/guarded-fetch.ts: new URLSearchParams(kept)',
+      "core/http/query.ts: new URLSearchParams(`?${pairs.join('&')",
+      'core/http/transport-direct.ts: new URLSearchParams({ v: secret })',
+      'core/http/types.ts: new URLSearchParams()',
+    ]);
+    expect(using(/\S*\.normalize\(/g)).toEqual(['actions/text/text.ts: char.normalize(']);
+  });
+
   it('leave the package without a library when it loads', () => {
     const script = `
       require(${JSON.stringify(join(src, '../dist/index.js'))});
