@@ -286,13 +286,20 @@ export const nextDayOfWeek = defineAction({
     }),
   },
   run: ({ props }): Promise<NextDateResult> => {
+    // A dropdown's value arrives unchecked, so a mapped "1" is a day and a mapped "Monday" is not.
+    const day = Number(props.dayOfWeek);
+    if (!Number.isInteger(day)) {
+      throw new ActionError({
+        code: 'invalid_input',
+        message: 'Day of week must be a whole number from 0 (Sunday) to 6 (Saturday)',
+        retryable: false,
+      });
+    }
     const today = new Date();
-    const target = ((props.dayOfWeek % 7) + 7) % 7;
-    const cursor = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
-    do {
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
-    } while (cursor.getUTCDay() !== target);
-    return Promise.resolve({ result: utcDateIso(cursor) });
+    const target = ((day % 7) + 7) % 7;
+    const daysAhead = ((target - today.getUTCDay() + 6) % 7) + 1;
+    const next = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + daysAhead);
+    return Promise.resolve({ result: utcDateIso(new Date(next)) });
   },
 });
 

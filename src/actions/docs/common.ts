@@ -33,5 +33,8 @@ export function docPlainText(doc: GoogleDoc): string {
       if (typeof run.textRun?.content === 'string') parts.push(run.textRun.content);
     }
   }
-  return parts.join('').replace(/\n+$/, '');
+  const text = parts.join('');
+  let end = text.length;
+  while (text[end - 1] === '\n') end -= 1;
+  return text.slice(0, end);
 }

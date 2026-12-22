@@ -1,8 +1,11 @@
-import { createHash, createHmac, createSign, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomInt } from 'node:crypto';
 
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
+import { isolated } from '../../core/isolated';
+import { refused } from '../../core/limits';
 import { checkbox, dropdown, longText, number, shortText } from '../../core/props';
+import type * as Work from './rsa.work';
 
 /** Crypto utilities — no-auth actions on `node:crypto`; type names are snake_case (the namespace bans hyphens). */
 
@@ -75,6 +78,8 @@ export const hmacSignature = defineAction({
   },
 });
 
+const rsa = isolated<typeof Work>(require.resolve('./rsa.work'));
+
 export const RSA_TYPE = 'crypto.rsa_signature';
 export interface RsaResult {
   signature: string;
@@ -98,26 +103,14 @@ export const rsaSignature = defineAction({
       ],
     }),
   },
-  run: ({ props }): Promise<RsaResult> => {
-    try {
-      const signature = createSign(props.algorithm)
-        .update(props.text, 'utf8')
-        .sign(props.privateKey, 'base64');
-      return Promise.resolve({ signature });
-    } catch (err) {
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `RSA signing failed: ${err instanceof Error ? err.message : String(err)}`,
-        retryable: false,
-      });
-    }
-  },
+  run: async ({ props }): Promise<RsaResult> => ({ signature: await rsa('sign', 'private key', props) }),
 });
 
 export const GENERATE_PASSWORD_TYPE = 'crypto.generate_password';
 export interface PasswordResult {
   password: string;
 }
+const LONGEST_PASSWORD = 4_096;
 const LOWER = 'abcdefghijklmnopqrstuvwxyz';
 const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const DIGITS = '0123456789';
@@ -143,6 +136,7 @@ export const generatePassword = defineAction({
         retryable: false,
       });
     }
+    if (length > LONGEST_PASSWORD) throw refused(`length can be at most ${LONGEST_PASSWORD}`);
     let charset = '';
     if (props.lowercase ?? true) charset += LOWER;
     if (props.uppercase ?? true) charset += UPPER;
