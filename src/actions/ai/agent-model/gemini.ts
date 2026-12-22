@@ -1,8 +1,10 @@
 import type { JsonValue } from '../../../core/http/types';
-import { asArray, asRecord } from '../generate-text';
+import { firstCandidate, geminiEnding } from '../gemini';
+import { asArray, asRecord } from '../json';
 import {
   answeredCalls,
   boundToolChoice,
+  completedTurn,
   normalizeUsage,
   throwNoTurn,
   type ToolCallDraft,
@@ -178,8 +180,10 @@ function carriesSignature(part: unknown): boolean {
 }
 
 function parseResponse(data: unknown): AgentModelResult {
-  const parts = asArray(asRecord(asRecord(asArray(asRecord(data)?.candidates)?.[0])?.content)?.parts);
-  if (!parts) throwNoTurn('gemini');
+  const ending = geminiEnding(data);
+  const candidate = firstCandidate(data);
+  if (!candidate && ending.kind === 'finished') throwNoTurn('gemini');
+  const parts = asArray(asRecord(candidate?.content)?.parts) ?? [];
   const textParts: string[] = [];
   const drafts: ToolCallDraft[] = [];
   for (const raw of parts) {
@@ -194,7 +198,7 @@ function parseResponse(data: unknown): AgentModelResult {
         name: fnCall.name,
         input: fnCall.args ?? {},
       });
-    } else if (typeof part?.text === 'string') {
+    } else if (typeof part?.text === 'string' && part.thought !== true) {
       textParts.push(part.text);
     }
   }
@@ -213,7 +217,12 @@ function parseResponse(data: unknown): AgentModelResult {
   const replay = parts.some(carriesSignature)
     ? { provider: 'gemini' as const, content: parts as JsonValue }
     : undefined;
-  return { ...(text ? { text } : {}), toolCalls, ...(usage ? { usage } : {}), ...(replay ? { replay } : {}) };
+  return completedTurn('gemini', ending, {
+    ...(text ? { text } : {}),
+    toolCalls,
+    ...(usage ? { usage } : {}),
+    ...(replay ? { replay } : {}),
+  });
 }
 
 /** Gemini generateContent tool-aware adapter. */

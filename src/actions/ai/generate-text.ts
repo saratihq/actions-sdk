@@ -3,6 +3,9 @@ import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
 import { checkbox, dropdown, longText, number } from '../../core/props';
+import { type Ending, endingOf, type StopReasons, unfinished, unfinishedMessage } from './ending';
+import { asArray, asRecord } from './json';
+import { postModel } from './model-call';
 import { refuseRetiredModel } from './retired-models';
 
 /** The "generate text" family: one prompt-in / text-out action per LLM provider, from a single factory. */
@@ -14,6 +17,15 @@ export interface GenerateTextOutput {
   text: string;
   model: string;
   usage?: unknown;
+  /** Set when `text` is only part of the answer: why it ends early. */
+  incomplete?: string;
+}
+
+/** What a provider's {@link ProviderConfig.send} got back. */
+export interface ModelResponse {
+  data: unknown;
+  /** The failure that kept the rest of a long answer from arriving. */
+  interrupted?: ActionError;
 }
 
 /** The typed, defaulted request the factory hands each provider's body/url builder. */
@@ -52,9 +64,15 @@ export interface ProviderConfig<TBody extends JsonValue = JsonValue> {
   /** The provider-shaped JSON request body. */
   buildBody(input: GenerateInput): TBody;
   /** Make the call through `post` and return the response to read; defaults to one POST of the body. */
-  send?: (post: (body: TBody) => Promise<unknown>, body: TBody) => Promise<unknown>;
-  /** Pull the generated text out of the (unknown) response, or throw. Never returns undefined. */
-  extractText(data: unknown): string;
+  send?: (
+    post: (body: TBody) => Promise<unknown>,
+    body: TBody,
+    input: GenerateInput,
+  ) => Promise<ModelResponse>;
+  /** Pull the generated text out of the (unknown) response; undefined when it carries none. */
+  extractText(data: unknown): string | undefined;
+  /** How the response ended; unset, every response counts as finished. */
+  ending?(data: unknown): Ending;
   /** Pull the provider's usage/metadata block, if any. */
   extractUsage(data: unknown): unknown;
 }
@@ -65,7 +83,6 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
   const maxTokensField = config.defaultMaxTokens
     ? { description: "Upper bound on tokens to generate; leave blank for the model's default." }
     : { description: 'Upper bound on tokens to generate.', defaultValue: DEFAULT_MAX_TOKENS };
-  const send = config.send ?? ((post: (body: TBody) => Promise<unknown>, body: TBody) => post(body));
   return defineAction({
     type: `${config.slug}.generate_text`,
     name: config.name,
@@ -109,57 +126,50 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
         jsonOutput: props.jsonOutput ?? false,
       };
       const url = config.buildUrl(input);
-      const post = async (body: TBody): Promise<unknown> => {
-        const res = await http.post<unknown>(url, {
+      const post = (body: TBody): Promise<unknown> =>
+        postModel(http, {
+          provider: config.slug,
+          model: input.model,
+          url,
           auth,
-          ...(config.extraHeaders ? { headers: config.extraHeaders } : {}),
+          headers: config.extraHeaders,
           body,
           timeoutMs: config.timeoutMs,
         });
-        return res.data;
-      };
-      const data = await send(post, config.buildBody(input));
-      const text = config.extractText(data);
+      const body = config.buildBody(input);
+      const { data, interrupted }: ModelResponse = config.send
+        ? await config.send(post, body, input)
+        : { data: await post(body) };
+      const ending: Ending = interrupted
+        ? { kind: 'interrupted', error: interrupted }
+        : (config.ending?.(data) ?? { kind: 'finished' });
+      const text = answerText(config.slug, config.extractText(data), ending);
       const usage = config.extractUsage(data);
-      return { text, model: input.model, ...(usage !== undefined ? { usage } : {}) };
+      return {
+        text,
+        model: input.model,
+        ...(usage !== undefined ? { usage } : {}),
+        ...(ending.kind === 'finished' ? {} : { incomplete: unfinishedMessage(ending, FOUND_TEXT) }),
+      };
     },
   });
 }
 
 // ─── response-boundary helpers ───
 
-/** Narrow to a plain object (arrays excluded), else undefined. */
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+const FOUND_TEXT = { wrote: true, canRaise: true };
 
-/** Narrow to an array of unknowns, else undefined. */
-export function asArray(value: unknown): unknown[] | undefined {
-  return Array.isArray(value) ? (value as unknown[]) : undefined;
-}
-
-/** Raised when a provider response lacks the expected text path. */
-export function throwNoText(label: string): never {
+/** The text a step returns, whole or cut off; a refusal, or an ending with no text at all, fails. */
+function answerText(label: string, text: string | undefined, ending: Ending): string {
+  if (ending.kind === 'refused' || (!text && ending.kind !== 'finished')) {
+    throw unfinished(label, ending, { wrote: Boolean(text), canRaise: true });
+  }
+  if (text !== undefined) return text;
   throw new ActionError({
     code: 'provider_error',
     message: `${label}: response did not contain generated text`,
     retryable: false,
   });
-}
-
-/** The generated text; none at a Max tokens stop means thinking spent the budget, and the failure says to raise it. */
-export function requireText(label: string, text: string | undefined, stoppedAtMaxTokens: boolean): string {
-  if (!text && stoppedAtMaxTokens) {
-    throw new ActionError({
-      code: 'provider_error',
-      message: `${label}: thinking used the whole Max tokens budget before any text was written; thinking counts toward Max tokens, so raise it`,
-      retryable: false,
-    });
-  }
-  if (text === undefined) throwNoText(label);
-  return text;
 }
 
 /** Read a top-level field off the (unknown) response. */
@@ -183,10 +193,40 @@ export function chatCompletionBody(input: GenerateInput): JsonValue {
   };
 }
 
-/** Extract `choices[0].message.content` from an OpenAI-shaped response, or throw. */
-export function extractChatCompletionText(data: unknown, label: string): string {
-  const first = asArray(asRecord(data)?.choices)?.[0];
-  const content = asRecord(asRecord(first)?.message)?.content;
-  if (typeof content !== 'string') throwNoText(label);
-  return content;
+const CHAT_COMPLETION_STOPS: StopReasons = new Map([
+  ['stop', 'finished'],
+  ['tool_calls', 'finished'],
+  ['function_call', 'finished'],
+  ['length', 'max_tokens'],
+  ['model_length', 'context_window'],
+  ['content_filter', 'refused'],
+]);
+
+/** The first choice of an OpenAI-shaped response. */
+export function firstChoice(data: unknown): Record<string, unknown> | undefined {
+  return asRecord(asArray(asRecord(data)?.choices)?.[0]);
+}
+
+/** How an OpenAI-shaped response ended; OpenAI also puts a refusal in a field of its own. */
+export function chatCompletionEnding(data: unknown): Ending {
+  const choice = firstChoice(data);
+  return asRecord(choice?.message)?.refusal
+    ? { kind: 'refused' }
+    : endingOf(choice?.finish_reason, CHAT_COMPLETION_STOPS);
+}
+
+/** A message's text: the string itself, or the text chunks a Mistral model that reasons puts beside its thinking. */
+export function chatContentText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content;
+  const texts = (asArray(content) ?? [])
+    .map(asRecord)
+    .filter((chunk) => chunk?.type === 'text')
+    .map((chunk) => chunk?.text)
+    .filter((text) => typeof text === 'string');
+  return texts.length > 0 ? texts.join('') : undefined;
+}
+
+/** The text of `choices[0].message` in an OpenAI-shaped response. */
+export function chatCompletionText(data: unknown): string | undefined {
+  return chatContentText(asRecord(firstChoice(data)?.message)?.content);
 }

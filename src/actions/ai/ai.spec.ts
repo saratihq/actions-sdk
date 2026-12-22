@@ -13,6 +13,8 @@ function fake(handler: (req: NormalizedRequest, i: number) => NormalizedResponse
   return { auth: stubAuth(transport, 'apiKey'), http: new HttpClient(), transport };
 }
 
+const CUT_OFF = 'the answer was cut off at Max tokens; raise it, or ask for less in one answer';
+
 const constant = (data: unknown) => () => ({ status: 200, headers: {}, data });
 
 describe('openai.generate_text', () => {
@@ -217,7 +219,7 @@ describe('claude.generate_text', () => {
     );
   });
 
-  it.each([undefined, 'end_turn', 'refusal'])(
+  it.each([undefined, 'end_turn'])(
     'reports missing text when no text block is present and the stop reason is %s',
     async (stopReason) => {
       const { auth, http } = fake(
@@ -333,12 +335,11 @@ describe('gemini.generate_text', () => {
     expect(maxTokens.description).toBe(
       "Upper bound on tokens to generate; leave blank for the model's default.",
     );
-    for (const action of [openaiGenerateText, mistralGenerateText]) {
-      expect(action.toManifest().props.maxTokens).toMatchObject({
-        description: 'Upper bound on tokens to generate.',
-        defaultValue: 1024,
-      });
-    }
+    expect(mistralGenerateText.toManifest().props.maxTokens).toEqual(maxTokens);
+    expect(openaiGenerateText.toManifest().props.maxTokens).toMatchObject({
+      description: 'Upper bound on tokens to generate.',
+      defaultValue: 1024,
+    });
   });
 
   it('throws provider_error when candidates are empty', async () => {
@@ -380,10 +381,11 @@ describe('gemini.generate_text', () => {
       http,
       props: { prompt: 'x', model: 'gemini-3.6-flash' },
     });
-    expect(out).toEqual({ text: 'The answer', model: 'gemini-3.6-flash' });
+    expect(out).toMatchObject({ text: 'The answer', model: 'gemini-3.6-flash' });
+    expect(out.incomplete === undefined).toBe(finishReason === 'STOP');
   });
 
-  it.each(['STOP', 'SAFETY'])(
+  it.each([undefined, 'STOP'])(
     'still reports missing text when a candidate with no text stopped at %s',
     async (finishReason) => {
       const { auth, http } = fake(constant({ candidates: [{ content: { role: 'model' }, finishReason }] }));
@@ -507,23 +509,33 @@ describe('gemini.generate_text long decode', () => {
       hop([{ text: 'The report so' }], 'MAX_TOKENS', { continuationToken: 't2' }),
     ]);
     const out = await geminiGenerateText.execute({ auth, http, props });
-    expect(out).toEqual({ text: 'The report so', model: 'gemini-4-carbon' });
+    expect(out).toEqual({ text: 'The report so', model: 'gemini-4-carbon', incomplete: CUT_OFF });
     expect(transport.requests).toHaveLength(2);
   });
 
   it.each([
     ['no token', {}],
     ['an empty token', { continuationToken: '' }],
-  ])('fails instead of returning part of the answer when a CONTINUATION hop has %s', async (_, extra) => {
-    const { auth, http, transport } = replay([hop([{ text: 'Part one, ' }], 'CONTINUATION', extra)]);
-    await expect(geminiGenerateText.execute({ auth, http, props })).rejects.toMatchObject({
-      code: 'provider_error',
-      retryable: false,
-      message:
-        'gemini: a CONTINUATION response carried no continuation token, so the rest of the answer cannot be fetched',
-    });
-    expect(transport.requests).toHaveLength(1);
-  });
+  ])(
+    'says the answer is only part when a CONTINUATION hop has %s, and fails when no text came',
+    async (_, extra) => {
+      const message =
+        'gemini: a CONTINUATION response carried no continuation token, so the rest of the answer cannot be fetched';
+      const some = replay([hop([{ text: 'Part one, ' }], 'CONTINUATION', extra)]);
+      expect(await geminiGenerateText.execute({ ...some, props })).toEqual({
+        text: 'Part one, ',
+        model: 'gemini-4-carbon',
+        incomplete: `only part of the answer arrived. ${message}`,
+      });
+      expect(some.transport.requests).toHaveLength(1);
+      const none = replay([hop([{ text: '' }], 'CONTINUATION', extra)]);
+      await expect(geminiGenerateText.execute({ ...none, props })).rejects.toMatchObject({
+        code: 'provider_error',
+        retryable: false,
+        message,
+      });
+    },
+  );
 });
 
 describe('generate_text when thinking used the whole Max tokens', () => {
@@ -621,13 +633,13 @@ describe('generate_text cut off at Max tokens', () => {
       'gpt-4o',
       { choices: [{ message: { content: cut }, finish_reason: 'length' }] },
     ],
-  ])('%s returns the text it got as a success', async (_, action, model, data) => {
+  ])('%s returns the text it got and says it was cut off', async (_, action, model, data) => {
     const { auth, http } = fake(constant(data));
     const out = await action.execute({
       auth,
       http,
       props: { prompt: 'Summarize this article in about 300 words.', model, maxTokens: 16 },
     });
-    expect(out).toEqual({ text: cut, model });
+    expect(out).toEqual({ text: cut, model, incomplete: CUT_OFF });
   });
 });

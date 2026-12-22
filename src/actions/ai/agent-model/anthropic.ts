@@ -1,6 +1,14 @@
 import type { JsonValue } from '../../../core/http/types';
-import { asArray, asRecord } from '../generate-text';
-import { boundToolChoice, normalizeUsage, throwNoTurn, type ToolCallDraft, uniqueToolCalls } from './shared';
+import { claudeEnding, NON_STREAMING_CAP } from '../claude';
+import { asArray, asRecord } from '../json';
+import {
+  boundToolChoice,
+  completedTurn,
+  normalizeUsage,
+  throwNoTurn,
+  type ToolCallDraft,
+  uniqueToolCalls,
+} from './shared';
 import type {
   AgentConversationMessage,
   AgentModelAdapter,
@@ -52,8 +60,8 @@ function buildBody(req: AgentModelRequest): JsonValue {
   const toolChoice = boundToolChoice(req);
   return {
     model: req.model,
-    // Required by Anthropic; agent-sized default because a truncated tool_use block corrupts the loop.
-    max_tokens: req.maxTokens ?? 4096,
+    // Required by Anthropic; thinking counts toward it, so the default is the most a call may ask for.
+    max_tokens: req.maxTokens ?? NON_STREAMING_CAP,
     ...(req.system ? { system: req.system } : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     // Omit `tools` entirely when empty, matching the other adapters.
@@ -98,7 +106,12 @@ function parseResponse(data: unknown): AgentModelResult {
   const replay = content.some(isReasoning)
     ? { provider: 'claude' as const, content: content as JsonValue }
     : undefined;
-  return { ...(text ? { text } : {}), toolCalls, ...(usage ? { usage } : {}), ...(replay ? { replay } : {}) };
+  return completedTurn('claude', claudeEnding(data), {
+    ...(text ? { text } : {}),
+    toolCalls,
+    ...(usage ? { usage } : {}),
+    ...(replay ? { replay } : {}),
+  });
 }
 
 /** The Anthropic tool-aware adapter. */

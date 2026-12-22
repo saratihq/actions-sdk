@@ -2,7 +2,7 @@ import type { AuthHandle } from '../../core/auth';
 import { createDirectAuth } from '../../core/auth-factories';
 import { ActionError } from '../../core/errors';
 import { HttpClient } from '../../core/http/client';
-import { liveDescribe } from '../../testing/live';
+import { liveDescribe, reportLive } from '../../testing/live';
 import { claudeGenerateText } from './claude';
 import { geminiGenerateText } from './gemini';
 import { mistralGenerateText } from './mistral';
@@ -84,11 +84,13 @@ liveDescribe('ai — live generate_text via direct transport', () => {
 
   // A 1 s client default, so only the action's own model-call timeout lets these answers finish.
   const impatient = new HttpClient({ defaultTimeoutMs: 1_000 });
+  const mistralKey = process.env.MISTRAL_API_KEY;
   const longAnswers = [
     { action: geminiGenerateText, key: geminiKey, model: geminiGenerateText.props.model.defaultValue! },
     { action: geminiGenerateText, key: geminiKey, model: 'gemini-4-carbon' },
     { action: claudeGenerateText, key: anthropicKey, model: 'claude-sonnet-5' },
     { action: claudeGenerateText, key: anthropicKey, model: 'claude-haiku-5-5' },
+    { action: mistralGenerateText, key: mistralKey, model: mistralGenerateText.props.model.defaultValue! },
   ];
   for (const { action, key, model } of longAnswers) {
     (key ? it : it.skip)(
@@ -109,6 +111,7 @@ liveDescribe('ai — live generate_text via direct transport', () => {
         console.log(
           `live: ${action.type}, ~300 words on ${model} at its default Max tokens → ${words} words in ${elapsed} ms`,
         );
+        expect(out.incomplete).toBeUndefined();
         expect(words).toBeGreaterThan(150);
         expect(elapsed).toBeGreaterThan(1_000);
       },
@@ -150,7 +153,6 @@ liveDescribe('ai — live generate_text via direct transport', () => {
     60_000,
   );
 
-  const mistralKey = process.env.MISTRAL_API_KEY;
   (mistralKey ? it : it.skip)(
     'mistral.generate_text returns text',
     async () => {
@@ -168,4 +170,13 @@ liveDescribe('ai — live generate_text via direct transport', () => {
     },
     30_000,
   );
+
+  it('says which vendors it tested', () => {
+    reportLive({
+      gemini: 'GEMINI_API_KEY',
+      claude: 'ANTHROPIC_API_KEY',
+      mistral: 'MISTRAL_API_KEY',
+      openai: 'OPENAI_API_KEY',
+    });
+  });
 });

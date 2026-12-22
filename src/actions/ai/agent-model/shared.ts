@@ -1,8 +1,10 @@
 import { ActionError } from '../../../core/errors';
-import { asRecord } from '../generate-text';
+import { type Ending, unfinished } from '../ending';
+import { asRecord } from '../json';
 import type {
   AgentConversationMessage,
   AgentModelRequest,
+  AgentModelResult,
   AgentToolCall,
   AgentToolChoice,
   AgentUsage,
@@ -17,6 +19,13 @@ export function throwNoTurn(label: string): never {
     message: `${label}: response did not contain a model turn`,
     retryable: false,
   });
+}
+
+/** The turn when it ended as a whole answer; one cut off, refused or empty fails, so none of its calls runs. */
+export function completedTurn(label: string, ending: Ending, turn: AgentModelResult): AgentModelResult {
+  const wrote = turn.toolCalls.length > 0 || Boolean(turn.text?.trim());
+  if (ending.kind === 'finished' && wrote) return turn;
+  throw unfinished(label, ending, { wrote, canRaise: false });
 }
 
 /** The request's tool choice when it binds tools; with none bound there is nothing to choose. */

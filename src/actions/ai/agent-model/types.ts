@@ -31,7 +31,7 @@ export interface AgentToolSchema {
 export interface AgentTurnReplay {
   /** The provider whose serializer writes `content` back; every other provider ignores it. */
   provider: AgentProvider;
-  /** Gemini: the candidate's `parts`; Claude: the response's `content` blocks. */
+  /** Gemini: the candidate's `parts`; Claude: the response's `content` blocks; Mistral: the message's `content` chunks. */
   content: JsonValue;
 }
 
@@ -78,7 +78,7 @@ export interface AgentModelRequest {
   /** Whether the model may call `tools`; `none` keeps them in the request and forbids a call. Sent only when `tools` is non-empty. */
   toolChoice?: AgentToolChoice;
   temperature?: number;
-  /** Upper bound on generated tokens; Anthropic requires it and defaults to 4096. */
+  /** Upper bound on generated tokens; Anthropic requires it and defaults to 21,333. */
   maxTokens?: number;
 }
 

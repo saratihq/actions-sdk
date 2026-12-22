@@ -1,14 +1,10 @@
 import type { ApiKeyScheme } from '../../core/auth';
 import { ActionError } from '../../core/errors';
+import { backoffDelay, type RetryPolicy, sleep } from '../../core/http/retry';
 import type { JsonValue } from '../../core/http/types';
-import {
-  asArray,
-  asRecord,
-  type GenerateInput,
-  makeGenerateText,
-  requireText,
-  usageField,
-} from './generate-text';
+import { type Ending, endingOf, type StopReasons, vendorCode } from './ending';
+import { type GenerateInput, makeGenerateText, type ModelResponse, usageField } from './generate-text';
+import { asArray, asRecord } from './json';
 
 /** Gemini takes the key as a `?key=` query parameter. */
 export const geminiAuth: ApiKeyScheme = {
@@ -39,7 +35,8 @@ function geminiBody(input: GenerateInput): GeminiBody {
   };
 }
 
-function firstCandidate(data: unknown): Record<string, unknown> | undefined {
+/** The first candidate of a `:generateContent` response. */
+export function firstCandidate(data: unknown): Record<string, unknown> | undefined {
   return asRecord(asArray(asRecord(data)?.candidates)?.[0]);
 }
 
@@ -71,6 +68,7 @@ function sumUsage(hops: unknown[]): Record<string, number> | undefined {
 }
 
 function joinHops(hops: unknown[]): unknown {
+  if (hops.length === 1) return hops[0];
   const candidates = hops.map(firstCandidate);
   const last = candidates[candidates.length - 1];
   const parts = candidates.flatMap((candidate) => asArray(asRecord(candidate?.content)?.parts) ?? []);
@@ -80,30 +78,76 @@ function joinHops(hops: unknown[]): unknown {
   };
 }
 
-async function longDecode(post: (body: GeminiBody) => Promise<unknown>, body: GeminiBody): Promise<unknown> {
-  const hops: unknown[] = [];
-  let token: string | undefined;
-  do {
-    const hop = await post(token === undefined ? body : { ...body, continuationToken: token });
-    hops.push(hop);
-    token = continuationToken(hop);
-  } while (token !== undefined);
-  return hops.length === 1 ? hops[0] : joinHops(hops);
+// A hop that fails is not charged, so a vendor's passing failure is sent again before the answer is cut short.
+const HOP_RETRY: RetryPolicy = { retries: 2, baseDelayMs: 2_000, maxDelayMs: 10_000, jitter: true };
+const LONG_DECODE_LIMIT_MS = 3_600_000;
+
+async function resendHop(send: () => Promise<unknown>): Promise<unknown> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await send();
+    } catch (err) {
+      const passing = err instanceof ActionError && err.code === 'http_error' && err.retryable;
+      if (!passing || attempt === HOP_RETRY.retries) throw err;
+      await sleep(backoffDelay(attempt, HOP_RETRY));
+    }
+  }
 }
 
-/** Join the first candidate's non-thought text parts, or throw. */
-function extractGeminiText(data: unknown): string {
-  const candidate = firstCandidate(data);
-  const texts = (asArray(asRecord(candidate?.content)?.parts) ?? [])
-    .map((part) => asRecord(part))
+function longDecodeLimit(message: string): ActionError {
+  return new ActionError({ code: 'provider_error', message: `gemini: ${message}`, retryable: false });
+}
+
+async function longDecode(
+  post: (body: GeminiBody) => Promise<unknown>,
+  body: GeminiBody,
+  input: GenerateInput,
+): Promise<ModelResponse> {
+  const started = Date.now();
+  const mostHops = Math.ceil(input.maxTokens / REST_REQUEST_CAP) + 1;
+  const hops = [await post(body)];
+  try {
+    for (;;) {
+      const token = continuationToken(hops[hops.length - 1]);
+      if (token === undefined) return { data: joinHops(hops) };
+      if (hops.length >= mostHops)
+        throw longDecodeLimit(`the answer did not end within ${mostHops} requests`);
+      if (Date.now() - started >= LONG_DECODE_LIMIT_MS) throw longDecodeLimit('the answer took over an hour');
+      hops.push(await resendHop(() => post({ ...body, continuationToken: token })));
+    }
+  } catch (err) {
+    if (!(err instanceof ActionError)) throw err;
+    return { data: joinHops(hops), interrupted: err };
+  }
+}
+
+/** Join the first candidate's non-thought text parts. */
+function extractGeminiText(data: unknown): string | undefined {
+  const texts = (asArray(asRecord(firstCandidate(data)?.content)?.parts) ?? [])
+    .map(asRecord)
     .filter((part) => part?.thought !== true)
     .map((part) => part?.text)
     .filter((text) => typeof text === 'string');
-  return requireText(
-    'gemini',
-    texts.length > 0 ? texts.join('') : undefined,
-    candidate?.finishReason === 'MAX_TOKENS',
-  );
+  return texts.length > 0 ? texts.join('') : undefined;
+}
+
+const GEMINI_STOPS: StopReasons = new Map([
+  ['STOP', 'finished'],
+  ['MAX_TOKENS', 'max_tokens'],
+  ['CONTINUATION', 'call_limit'],
+  ['SAFETY', 'refused'],
+  ['BLOCKLIST', 'refused'],
+  ['PROHIBITED_CONTENT', 'refused'],
+  ['SPII', 'refused'],
+  ['ESCALATION', 'refused'],
+]);
+
+/** How a `:generateContent` response ended; a blocked prompt has no candidate, only its block reason. */
+export function geminiEnding(data: unknown): Ending {
+  const blocked = asRecord(asRecord(data)?.promptFeedback)?.blockReason;
+  return blocked === undefined
+    ? endingOf(firstCandidate(data)?.finishReason, GEMINI_STOPS)
+    : { kind: 'refused', reason: vendorCode(blocked) };
 }
 
 /** `gemini.generate_text` — generate text with a Google Gemini model. */
@@ -121,5 +165,6 @@ export const geminiGenerateText = makeGenerateText({
   buildBody: geminiBody,
   send: longDecode,
   extractText: extractGeminiText,
+  ending: geminiEnding,
   extractUsage: (data) => usageField(data, 'usageMetadata'),
 });

@@ -1,13 +1,8 @@
 import type { ApiKeyScheme } from '../../core/auth';
 import type { JsonValue } from '../../core/http/types';
-import {
-  asArray,
-  asRecord,
-  type GenerateInput,
-  makeGenerateText,
-  requireText,
-  usageField,
-} from './generate-text';
+import { type Ending, endingOf, type StopReasons } from './ending';
+import { type GenerateInput, makeGenerateText, usageField } from './generate-text';
+import { asArray, asRecord } from './json';
 
 /** Anthropic authenticates with the raw key in `x-api-key` (no bearer prefix). */
 export const claudeAuth: ApiKeyScheme = {
@@ -21,7 +16,7 @@ export const claudeAuth: ApiKeyScheme = {
 export const claudeTimeoutMs = 600_000;
 
 // Above 21,333 Anthropic's SDKs require streaming; the models at 1024 are the ones that do not think by default.
-const NON_STREAMING_CAP = 21_333;
+export const NON_STREAMING_CAP = 21_333;
 const MODEL_MAX_TOKENS: Readonly<Record<string, number>> = {
   'claude-fable-5-2': NON_STREAMING_CAP,
   'claude-opus-5-6': NON_STREAMING_CAP,
@@ -50,16 +45,26 @@ function claudeBody(input: GenerateInput): JsonValue {
   };
 }
 
-/** Extract the first `text` block from the `content` array, or throw. */
-function extractClaudeText(data: unknown): string {
-  const response = asRecord(data);
-  const block = asArray(response?.content)?.find((b) => asRecord(b)?.type === 'text');
+/** Extract the first `text` block from the `content` array. */
+function extractClaudeText(data: unknown): string | undefined {
+  const block = asArray(asRecord(data)?.content)?.find((b) => asRecord(b)?.type === 'text');
   const text = asRecord(block)?.text;
-  return requireText(
-    'claude',
-    typeof text === 'string' ? text : undefined,
-    response?.stop_reason === 'max_tokens',
-  );
+  return typeof text === 'string' ? text : undefined;
+}
+
+const CLAUDE_STOPS: StopReasons = new Map([
+  ['end_turn', 'finished'],
+  ['stop_sequence', 'finished'],
+  ['tool_use', 'finished'],
+  ['max_tokens', 'max_tokens'],
+  ['model_context_window_exceeded', 'context_window'],
+  ['refusal', 'refused'],
+]);
+
+/** How a Messages API response ended; a refusal names its policy category when Claude gives one. */
+export function claudeEnding(data: unknown): Ending {
+  const response = asRecord(data);
+  return endingOf(response?.stop_reason, CLAUDE_STOPS, asRecord(response?.stop_details)?.category ?? null);
 }
 
 /** `claude.generate_text` — generate text with an Anthropic Claude model. */
@@ -78,5 +83,6 @@ export const claudeGenerateText = makeGenerateText({
   buildUrl: () => 'https://api.anthropic.com/v1/messages',
   buildBody: claudeBody,
   extractText: extractClaudeText,
+  ending: claudeEnding,
   extractUsage: (data) => usageField(data, 'usage'),
 });

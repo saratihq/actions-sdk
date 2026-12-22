@@ -1,5 +1,11 @@
 import type { ApiKeyScheme } from '../../core/auth';
-import { chatCompletionBody, extractChatCompletionText, makeGenerateText, usageField } from './generate-text';
+import {
+  chatCompletionBody,
+  chatCompletionEnding,
+  chatCompletionText,
+  makeGenerateText,
+  usageField,
+} from './generate-text';
 
 /** OpenAI authenticates with a bearer key in the `Authorization` header. */
 export const openaiAuth: ApiKeyScheme = {
@@ -25,6 +31,7 @@ export const openaiGenerateText = makeGenerateText({
   timeoutMs: openaiTimeoutMs,
   buildUrl: () => 'https://api.openai.com/v1/chat/completions',
   buildBody: chatCompletionBody,
-  extractText: (data) => extractChatCompletionText(data, 'openai'),
+  extractText: chatCompletionText,
+  ending: chatCompletionEnding,
   extractUsage: (data) => usageField(data, 'usage'),
 });

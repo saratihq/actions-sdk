@@ -4,6 +4,7 @@ import type { HttpClient } from '../../../core/http/client';
 import { claudeAuth, claudeTimeoutMs } from '../claude';
 import { geminiAuth, geminiTimeoutMs } from '../gemini';
 import { mistralAuth, mistralTimeoutMs } from '../mistral';
+import { postModel } from '../model-call';
 import { openaiAuth, openaiTimeoutMs } from '../openai';
 import { refuseRetiredModel } from '../retired-models';
 import { anthropicAgentAdapter } from './anthropic';
@@ -42,13 +43,16 @@ export async function callAgentModel(
     });
   }
   refuseRetiredModel(req.provider, req.model);
-  const res = await http.post<unknown>(adapter.buildUrl(req), {
+  const data = await postModel(http, {
+    provider: req.provider,
+    model: req.model,
+    url: adapter.buildUrl(req),
     auth,
-    ...(adapter.extraHeaders ? { headers: adapter.extraHeaders } : {}),
+    headers: adapter.extraHeaders,
     body: adapter.buildBody(req),
     timeoutMs: TIMEOUT_MS[req.provider],
   });
-  return adapter.parseResponse(res.data);
+  return adapter.parseResponse(data);
 }
 
 /** The four provider adapters, exposed for targeted testing / advanced binding. */

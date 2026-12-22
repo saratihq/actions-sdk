@@ -125,12 +125,12 @@ describe('callAgentModel — claude (Anthropic Messages tool use)', () => {
     ]);
   });
 
-  it('defaults max_tokens to an agent-sized 4096 when the request omits it', async () => {
+  it('defaults max_tokens to the most a call may ask for when the request omits it', async () => {
     const { invoke, transport } = run({ content: [{ type: 'text', text: 'ok' }] });
     const req: AgentModelRequest = { ...multiTurn('claude', 'claude-opus-4-8') };
     delete req.maxTokens;
     await invoke(req);
-    expect(body(transport.requests[0]!).max_tokens).toBe(4096);
+    expect(body(transport.requests[0]!).max_tokens).toBe(21_333);
   });
 });
 

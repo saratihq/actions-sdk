@@ -11,6 +11,8 @@ describe('a model its vendor has turned off', () => {
   const actions = [claudeGenerateText, geminiGenerateText, mistralGenerateText, openaiGenerateText];
 
   it.each([
+    ['gemini', geminiGenerateText, 'gemini-1.5-flash'],
+    ['gemini', geminiGenerateText, 'gemini-1.5-pro'],
     ['gemini', geminiGenerateText, 'gemini-2.0-flash'],
     ['mistral', mistralGenerateText, 'open-mistral-nemo'],
   ] as const)(
