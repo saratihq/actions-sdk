@@ -499,6 +499,58 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
       },
     ]);
   });
+
+  /** The schema Gemini is sent for a tool with these fields. */
+  async function sentSchema(fields: Record<string, unknown>, more: Record<string, unknown> = {}) {
+    const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    const parameters = { type: 'object', properties: fields, ...more };
+    await invoke({
+      ...multiTurn('gemini', 'gemini-3.6-flash'),
+      tools: [{ name: 'find', description: 'Find.', parameters }],
+    });
+    const [declared] = (body(transport.requests[0]!).tools as { functionDeclarations: unknown[] }[])[0]!
+      .functionDeclarations as { parametersJsonSchema: Record<string, unknown> }[];
+    return declared!.parametersJsonSchema;
+  }
+
+  it('drops a reference whose target it does not send, and keeps what stands beside it', async () => {
+    const place = { type: 'object', properties: { city: { type: 'string' } } };
+    const refs = [
+      '#/definitions/Place',
+      '#/$defs/Other',
+      '#/$defs/constructor',
+      '#place',
+      'https://x.test/place',
+    ];
+    for (const $ref of refs) {
+      const sent = await sentSchema(
+        { near: { $ref, description: 'Where.' }, all: { type: 'array', items: { $ref } } },
+        { definitions: { Place: place }, $defs: { Place: { $anchor: 'place', ...place } } },
+      );
+      expect(sent).toEqual({
+        type: 'object',
+        properties: { near: { description: 'Where.' }, all: { type: 'array', items: {} } },
+        $defs: { Place: place },
+      });
+    }
+  });
+
+  it('sends nothing beside a reference it keeps but other $ keywords', async () => {
+    const near = { type: 'object', description: 'Where.', $defs: { City: { type: 'string' } } };
+    const sent = await sentSchema(
+      {
+        near: { $ref: '#/$defs/a~1b', ...near },
+        first: { $ref: '#/properties/list/anyOf/0' },
+        list: { anyOf: [{ type: 'string' }, { $ref: '#', title: 'Again' }] },
+      },
+      { $defs: { 'a/b': { type: 'string' } } },
+    );
+    expect(sent.properties).toEqual({
+      near: { $ref: '#/$defs/a~1b', $defs: { City: { type: 'string' } } },
+      first: { $ref: '#/properties/list/anyOf/0' },
+      list: { anyOf: [{ type: 'string' }, { $ref: '#' }] },
+    });
+  });
 });
 
 // ─── tool-call ids are unique within a turn (the engine keys each tool step by `<round>:tool:<id>`) ───
