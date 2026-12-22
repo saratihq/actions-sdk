@@ -8,6 +8,7 @@ import {
   JobFailure,
   MEMORY_LIMIT_MB,
   PROCESSES,
+  SHARED_MEMORY_LIMIT_MB,
   WAIT_LIMIT_MS,
 } from './isolated';
 
@@ -229,23 +230,52 @@ describe('isolated', () => {
     expect(alive(child)).toBe(false);
   });
 
-  it('ends a job whose real memory passes the limit', async () => {
+  describe('watching real memory', () => {
     const { platform } = process;
-    Object.defineProperty(process, 'platform', { value: 'linux' });
-    const write = jest.spyOn(fs, 'writeFileSync').mockReturnValue();
-    const read = jest
-      .spyOn(fs, 'readFileSync')
-      .mockReturnValue(`VmHWM:\t 9 kB\nVmRSS:\t ${MEMORY_LIMIT_MB * 1024 + 1} kB\n`);
-    try {
-      await expect(isolated(job, endless, null)).rejects.toMatchObject(tooMuchMemory);
-      const pid = children()[0]?.pid;
-      expect(read).toHaveBeenCalledWith(`/proc/${pid}/status`, 'latin1');
-      expect(write).toHaveBeenCalledWith(`/proc/${pid}/oom_score_adj`, '1000');
-    } finally {
+    const write = jest.spyOn(fs, 'writeFileSync');
+    const read = jest.spyOn(fs, 'readFileSync');
+    const holding = (...mb: number[]): void => {
+      read.mockImplementation((file) => {
+        const index = children().findIndex(({ pid }) => file === `/proc/${pid}/status`);
+        return `VmHWM:\t 9 kB\nVmRSS:\t ${(mb[index] ?? 0) * 1024} kB\n`;
+      });
+    };
+    const soon = (): Promise<string> => new Promise((done) => setTimeout(() => done('done'), 300));
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      write.mockReturnValue();
+    });
+    afterEach(() => {
       Object.defineProperty(process, 'platform', { value: platform });
+      write.mockReset();
+      read.mockReset();
+    });
+    afterAll(() => {
       write.mockRestore();
       read.mockRestore();
-    }
+    });
+
+    it('ends a job above its own limit', async () => {
+      holding(MEMORY_LIMIT_MB + 1);
+      await expect(isolated(job, endless, null)).rejects.toMatchObject(tooMuchMemory);
+      expect(write).toHaveBeenCalledWith(`/proc/${children()[0]?.pid}/oom_score_adj`, '1000');
+    });
+
+    it.each([
+      ['first', [330, 311], ['rejected', 'fulfilled']],
+      ['second', [311, 330], ['fulfilled', 'rejected']],
+      ['neither', [330, 310], ['fulfilled', 'fulfilled']],
+    ])('ends the larger of two above the limit they share: %s', async (_label, mb, expected) => {
+      expect(SHARED_MEMORY_LIMIT_MB).toBe(640);
+      holding(...mb);
+      const settled = await Promise.allSettled([isolated(job, soon, null), isolated(job, soon, null)]);
+      expect(settled.map(({ status }) => status)).toEqual(expected);
+      for (const one of settled) {
+        if (one.status === 'rejected') expect(one.reason).toMatchObject(tooMuchMemory);
+        else expect(one.value).toBe('done');
+      }
+    });
   });
 
   (process.platform === 'linux' ? describe : describe.skip)('on Linux', () => {

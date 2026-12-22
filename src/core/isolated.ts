@@ -20,6 +20,9 @@ const HEAP_LIMIT_MB = 384;
 /** The most real memory that process may take; Node's heap limit leaves out buffers and gives way to one large value. */
 export const MEMORY_LIMIT_MB = 512;
 
+/** The most real memory all jobs may take together; above it the largest ends. */
+export const SHARED_MEMORY_LIMIT_MB = 640;
+
 /** The most a job may answer with, as JSON. */
 export const RESULT_LIMIT_BYTES = 16 * 1024 * 1024;
 
@@ -183,13 +186,30 @@ function killFirst(pid: number): void {
   }
 }
 
-// Only Linux tells a parent what its child holds; elsewhere the heap limit stands alone.
-function watchMemory(pid: number | undefined, exceeded: () => void): NodeJS.Timeout | undefined {
-  if (process.platform !== 'linux' || pid === undefined) return undefined;
-  return setInterval(() => {
-    if (residentMb(pid) > MEMORY_LIMIT_MB) exceeded();
-  }, WATCH_EVERY_MS);
+interface Watched {
+  mb: number;
+  end: () => void;
 }
+const watched = new Set<Watched>();
+
+// Only Linux tells a parent what its child holds; elsewhere the heap limit stands alone.
+function watchMemory(pid: number | undefined, end: () => void): () => void {
+  if (process.platform !== 'linux' || pid === undefined) return () => undefined;
+  const job: Watched = { mb: 0, end };
+  watched.add(job);
+  const timer = setInterval(() => {
+    job.mb = residentMb(pid);
+    if (job.mb > MEMORY_LIMIT_MB) end();
+    else if (sum([...watched]) > SHARED_MEMORY_LIMIT_MB) largest([...watched]).end();
+  }, WATCH_EVERY_MS);
+  return () => {
+    clearInterval(timer);
+    watched.delete(job);
+  };
+}
+
+const sum = (jobs: Watched[]): number => jobs.reduce((total, { mb }) => total + mb, 0);
+const largest = (jobs: Watched[]): Watched => jobs.reduce((most, job) => (job.mb > most.mb ? job : most));
 
 function residentMb(pid: number): number {
   try {
@@ -201,7 +221,7 @@ function residentMb(pid: number): number {
 
 async function answerOf(child: Child, what: string, input: Buffer): Promise<Answer> {
   let timer: NodeJS.Timeout | undefined;
-  let watch: NodeJS.Timeout | undefined;
+  let stopWatching = (): void => undefined;
   const gone = new Promise<void>((resolve) => {
     child.once('close', () => resolve());
     child.on('error', () => resolve());
@@ -214,7 +234,7 @@ async function answerOf(child: Child, what: string, input: Buffer): Promise<Answ
     return await new Promise<Answer>((resolve, reject) => {
       const chunks: Buffer[] = [];
       let bytes = 0;
-      watch = watchMemory(child.pid, () => reject(outOfMemory(what)));
+      stopWatching = watchMemory(child.pid, () => reject(outOfMemory(what)));
       expireAfter(START_LIMIT_MS, () => reject(notStarted({ code: 'no answer' })));
       child.stdout.on('data', (chunk: Buffer) => {
         if (bytes === 0) {
@@ -248,7 +268,7 @@ async function answerOf(child: Child, what: string, input: Buffer): Promise<Answ
     });
   } finally {
     clearTimeout(timer);
-    clearInterval(watch);
+    stopWatching();
     child.kill('SIGKILL');
     await gone;
   }

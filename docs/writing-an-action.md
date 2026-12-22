@@ -174,8 +174,8 @@ have it scrubbed too.
 
 A step that runs what a person wrote, such as a pattern or a query, or parses markup of any size,
 does it with `isolated` (`src/core/isolated.ts`). The work gets a process of its own, 5 seconds,
-512 MB and a result of at most 16 MB, and two run at once. The function you pass travels as source,
-so it uses nothing but its two arguments.
+512 MB and a result of at most 16 MB; two run at once and share 640 MB. The function you pass
+travels as source, so it uses nothing but its two arguments.
 
 ## Testing
 
