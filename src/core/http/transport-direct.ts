@@ -3,14 +3,17 @@ import { isNativeError } from 'node:util/types';
 
 import type { AuthScheme, DirectCredential } from '../auth';
 import { ActionError, transportFailure } from '../errors';
+import { FILE_LIMIT_BYTES, inMb, responseLimitBytes } from '../limits';
 import { type CredentialScope, credentialScope } from './credential-scope';
 import { encodeForm } from './form';
 import { guardedFetch } from './guarded-fetch';
 import { encodeMultipart } from './multipart';
+import { readQuery } from './query';
 import {
   appendQuery,
   FORM,
   type FetchLike,
+  type FetchLikeResponse,
   isFormBody,
   isMultipartBody,
   MULTIPART,
@@ -73,13 +76,15 @@ export class DirectTransport implements Transport {
       headers[key.toLowerCase()] = value;
     });
     // Binary hands back raw bytes verbatim — text-decoding them would corrupt the file.
+    const origin = new URL(res.url || prepared.url).origin;
     if (prepared.responseType === 'binary') {
-      const bytes = await readBody(res.url || prepared.url, () =>
-        res.arrayBuffer().then((buffer) => Buffer.from(buffer)),
-      );
-      return { status: res.status, headers, data: bytes };
+      const refusal = `${origin} sent a file larger than ${inMb(FILE_LIMIT_BYTES)}, the most a step can read.`;
+      const data = await readBody(origin, () => bytesOf(res, FILE_LIMIT_BYTES, refusal));
+      return { status: res.status, headers, data };
     }
-    const text = await readBody(res.url || prepared.url, () => res.text());
+    const limit = responseLimitBytes();
+    const refusal = `${origin} answered with more than ${inMb(limit)}, the most a step can read. Ask it for less, for example with a filter or smaller pages.`;
+    const text = await readBody(origin, () => textOf(res, limit, refusal));
     return { status: res.status, headers, data: parseBody(text, headers['content-type']) };
   }
 
@@ -210,16 +215,49 @@ function appliedSecrets(credential: DirectCredential, scheme: AuthScheme): RegEx
   return new RegExp(alternatives.join('|'), 'g');
 }
 
-async function readBody<T>(url: string, read: () => Promise<T>): Promise<T> {
+async function readBody<T>(origin: string, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (err) {
     if (err instanceof ActionError) throw err;
     const cause = (err as { cause?: unknown } | null)?.cause;
     const reason = isNativeError(cause) ? cause : isNativeError(err) ? err : new Error(String(err));
-    throw transportFailure(new URL(url).origin, reason, 'response');
+    throw transportFailure(origin, reason, 'response');
   }
 }
+
+/** The body, counted after decompression and let go of once it passes `limit`. */
+async function bytesOf(res: FetchLikeResponse, limit: number, refusal: string): Promise<Buffer> {
+  if (!res.body) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength > limit) throw tooMuch(refusal);
+    return bytes;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || !value) return Buffer.concat(chunks);
+    size += value.byteLength;
+    if (size > limit) {
+      // The refusal is the outcome, whatever closing the connection answers.
+      reader.cancel().catch(() => undefined);
+      throw tooMuch(refusal);
+    }
+    chunks.push(value);
+  }
+}
+
+async function textOf(res: FetchLikeResponse, limit: number, refusal: string): Promise<string> {
+  if (res.body) return new TextDecoder().decode(await bytesOf(res, limit, refusal));
+  const text = await res.text();
+  if (Buffer.byteLength(text) > limit) throw tooMuch(refusal);
+  return text;
+}
+
+const tooMuch = (message: string): ActionError =>
+  new ActionError({ code: 'http_error', message, retryable: false });
 
 async function unlessAborted(start: () => unknown, signal: AbortSignal | undefined): Promise<void> {
   const aborted = (): ActionError =>
@@ -277,11 +315,20 @@ function changedHeaders(before: Record<string, string>, after: Record<string, st
 
 function changedParams(before: string, after: string): string[] {
   if (before === after) return [];
-  const was = new URL(before).searchParams;
-  const now = new URL(after).searchParams;
-  return [...new Set(now.keys())].filter(
-    (name) => was.getAll(name).join('\n') !== now.getAll(name).join('\n'),
-  );
+  const was = valuesByParam(before);
+  return [...valuesByParam(after)]
+    .filter(([name, values]) => values.join('\n') !== (was.get(name) ?? []).join('\n'))
+    .map(([name]) => name);
+}
+
+function valuesByParam(url: string): Map<string, string[]> {
+  const byName = new Map<string, string[]>();
+  for (const [name, value] of readQuery(new URL(url).search)) {
+    const values = byName.get(name);
+    if (values) values.push(value);
+    else byName.set(name, [value]);
+  }
+  return byName;
 }
 
 /** Parse a response body: JSON when the content-type says so, else the raw text. */

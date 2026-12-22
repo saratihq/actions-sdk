@@ -1,6 +1,7 @@
 import type { PDFPage } from 'pdf-lib';
 
 import { ActionError } from '../../core/errors';
+import { FILE_LIMIT_BYTES, inMb, refused } from '../../core/limits';
 
 /** Shared helpers for the `pdf` actions (page targeting + rotation mapping). */
 
@@ -12,6 +13,14 @@ interface FileLike {
 
 /** Coerce a file payload into bytes — raw bytes, base64, or a JSON-serialised Buffer; throws `invalid_input` otherwise. */
 export function toBytes(value: unknown, label = 'file'): Uint8Array {
+  const bytes = bytesOf(value, label);
+  if (bytes.byteLength > FILE_LIMIT_BYTES) {
+    throw refused(`${label} is larger than ${inMb(FILE_LIMIT_BYTES)}, the most a step can read.`);
+  }
+  return bytes;
+}
+
+function bytesOf(value: unknown, label: string): Uint8Array {
   if (Buffer.isBuffer(value)) return new Uint8Array(value);
   if (value instanceof Uint8Array) return value;
   if (typeof value === 'string') return new Uint8Array(Buffer.from(value, 'base64'));
@@ -21,7 +30,7 @@ export function toBytes(value: unknown, label = 'file'): Uint8Array {
       return new Uint8Array(Buffer.from(serialised.data as number[]));
     }
     const fileLike = value as FileLike;
-    if (fileLike.data !== undefined) return toBytes(fileLike.data, label);
+    if (fileLike.data !== undefined) return bytesOf(fileLike.data, label);
     if (typeof fileLike.base64 === 'string') return new Uint8Array(Buffer.from(fileLike.base64, 'base64'));
   }
   throw new ActionError({

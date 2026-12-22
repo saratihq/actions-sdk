@@ -158,4 +158,27 @@ describe('pdf actions', () => {
     expect(pdfActions).toHaveLength(8);
     for (const action of pdfActions) expect(action.type.startsWith('pdf.')).toBe(true);
   });
+
+  it('refuses to make a PDF of more than 10,000 pages', async () => {
+    const data = await makePdf(100);
+    const pageRanges = new Array<object>(101).fill({ startPage: 1, endPage: 100 }) as never;
+    await expect(
+      extractPdfPages.execute({ auth: noAuth, props: { file: { filename: 'a.pdf', data }, pageRanges } }),
+    ).rejects.toMatchObject({ code: 'invalid_input', message: 'A PDF can have at most 10000 pages.' });
+  });
+
+  it('refuses a file over the largest', async () => {
+    const data = Buffer.alloc(25 * 1024 * 1024 + 1);
+    await expect(
+      mergePdfs.execute({ auth: noAuth, props: { files: [await makePdf(1), data] as never } }),
+    ).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'PDF file 2 is larger than 25 MB, the most a step can read.',
+    });
+    for (const action of [extractText, pdfPageCount]) {
+      await expect(
+        action.execute({ auth: noAuth, props: { file: { filename: 'a.pdf', data } } }),
+      ).rejects.toMatchObject({ message: 'PDF File is larger than 25 MB, the most a step can read.' });
+    }
+  });
 });

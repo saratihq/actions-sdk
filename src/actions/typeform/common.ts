@@ -1,6 +1,7 @@
 import type { AuthHandle, OAuth2Scheme } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
 import type { NextPageFn } from '../../core/http/pagination';
+import { readQuery, setParam } from '../../core/http/query';
 import type { DropdownOption } from '../../core/props';
 
 export const TYPEFORM_API_BASE = 'https://api.typeform.com';
@@ -61,14 +62,14 @@ export interface TypeformListEnvelope<T> {
 /** Set (or replace) one query param on a URL, preserving the rest. */
 export function withQueryParam(url: string, key: string, value: string): string {
   const parsed = new URL(url);
-  parsed.searchParams.set(key, value);
+  setParam(parsed, key, value);
   return parsed.toString();
 }
 
 /** Page-number pagination (Typeform /forms): advance `page` until `page_count`. */
 export const pageNumberNext: NextPageFn = (response, currentUrl) => {
   const pageCount = (response.data as { page_count?: number }).page_count ?? 1;
-  const current = Number(new URL(currentUrl).searchParams.get('page') ?? '1');
+  const current = Number(readQuery(new URL(currentUrl).search).get('page') ?? '1');
   if (!Number.isFinite(current) || current >= pageCount) return null;
   return withQueryParam(currentUrl, 'page', String(current + 1));
 };

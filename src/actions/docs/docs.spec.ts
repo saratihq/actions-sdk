@@ -22,6 +22,14 @@ describe('docPlainText', () => {
     expect(docPlainText({ documentId: 'd', title: 't', body: DOC_BODY })).toBe('Hello world');
     expect(docPlainText({ documentId: 'd', title: 't' })).toBe('');
   });
+
+  it('takes no longer than its length asks for', () => {
+    const content = `${'\n'.repeat(500_000)}end${'\n'.repeat(500_000)}`;
+    const body = { content: [{ paragraph: { elements: [{ textRun: { content } }] } }] };
+    const started = Date.now();
+    expect(docPlainText({ documentId: 'd', title: 't', body })).toBe(`${'\n'.repeat(500_000)}end`);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe('docs.create_document', () => {
