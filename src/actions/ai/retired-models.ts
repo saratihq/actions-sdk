@@ -3,6 +3,24 @@ import { ActionError } from '../../core/errors';
 // Turned off by their vendor; one it reroutes, such as gemini-2.5-pro, still answers.
 const RETIRED = new Set(['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash', 'open-mistral-nemo']);
 
+// https://developers.openai.com/api/docs/deprecations names the day and the replacement for all four.
+const OPENAI_GPT_4_OFF = { by: 'gpt-6-luna', from: Date.UTC(2027, 0, 14), day: 'January 14, 2027' };
+const REPLACED: ReadonlyMap<string, typeof OPENAI_GPT_4_OFF> = new Map(
+  ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'].map((model) => [model, OPENAI_GPT_4_OFF]),
+);
+
+/** The model a call runs on: the one asked for, or the vendor's replacement from the day it is turned off. */
+export function modelToRun(model: string): string {
+  const replaced = REPLACED.get(model);
+  return replaced && Date.now() >= replaced.from ? replaced.by : model;
+}
+
+/** A model as a picker shows it, with the one that takes over from it and when. */
+export function modelLabel(model: string): string {
+  const replaced = REPLACED.get(model);
+  return replaced ? `${model} (${replaced.by} from ${replaced.day})` : model;
+}
+
 /** Fails a call to a model its vendor has turned off, before it is sent, saying to pick another. */
 export function refuseRetiredModel(provider: string, model: string): void {
   if (!RETIRED.has(model)) return;

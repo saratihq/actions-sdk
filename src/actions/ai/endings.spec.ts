@@ -13,7 +13,7 @@ const PROVIDERS = {
   claude: { action: claudeGenerateText, model: 'claude-sonnet-5' },
   gemini: { action: geminiGenerateText, model: 'gemini-3.6-flash' },
   mistral: { action: mistralGenerateText, model: 'mistral-large-latest' },
-  openai: { action: openaiGenerateText, model: 'gpt-4o' },
+  openai: { action: openaiGenerateText, model: 'gpt-6-luna' },
 } as const;
 
 interface Said {

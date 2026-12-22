@@ -1,6 +1,7 @@
 import type { JsonValue } from '../../../core/http/types';
 import { chatCompletionEnding, chatContentText, firstChoice } from '../generate-text';
 import { asArray, asRecord } from '../json';
+import { openaiSettings } from '../openai';
 import {
   answeredCalls,
   boundToolChoice,
@@ -66,6 +67,14 @@ function assistantMessage(provider: ChatProvider, message: AgentConversationMess
   };
 }
 
+function settings(
+  provider: ChatProvider,
+  { model, maxTokens }: AgentModelRequest,
+): Record<string, JsonValue> {
+  if (provider === 'openai') return openaiSettings(model, maxTokens);
+  return maxTokens === undefined ? {} : { max_tokens: maxTokens };
+}
+
 function buildBody(provider: ChatProvider, req: AgentModelRequest): JsonValue {
   const toolChoice = boundToolChoice(req);
   return {
@@ -86,7 +95,7 @@ function buildBody(provider: ChatProvider, req: AgentModelRequest): JsonValue {
       : {}),
     ...(toolChoice ? { tool_choice: toolChoice } : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.maxTokens !== undefined ? { max_tokens: req.maxTokens } : {}),
+    ...settings(provider, req),
   };
 }
 

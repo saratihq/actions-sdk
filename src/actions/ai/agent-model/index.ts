@@ -6,7 +6,7 @@ import { geminiAuth, geminiTimeoutMs } from '../gemini';
 import { mistralAuth, mistralTimeoutMs } from '../mistral';
 import { postModel } from '../model-call';
 import { openaiAuth, openaiTimeoutMs } from '../openai';
-import { refuseRetiredModel } from '../retired-models';
+import { modelToRun, refuseRetiredModel } from '../retired-models';
 import { anthropicAgentAdapter } from './anthropic';
 import { mistralAgentAdapter, openaiAgentAdapter } from './chat-completions';
 import { geminiAgentAdapter } from './gemini';
@@ -30,10 +30,11 @@ const TIMEOUT_MS: Record<AgentProvider, number> = {
 
 /** Generate one agent turn against `req.provider`; throws `invalid_input` for an unknown provider. */
 export async function callAgentModel(
-  req: AgentModelRequest,
+  asked: AgentModelRequest,
   auth: AuthHandle,
   http: HttpClient,
 ): Promise<AgentModelResult> {
+  const req = { ...asked, model: modelToRun(asked.model) };
   const adapter = ADAPTERS[req.provider];
   if (!adapter) {
     throw new ActionError({

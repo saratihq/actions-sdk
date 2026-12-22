@@ -22,7 +22,7 @@ liveDescribe('ai — live generate_text via direct transport', () => {
 
   const openaiKey = process.env.OPENAI_API_KEY;
   (openaiKey ? it : it.skip)(
-    'openai.generate_text returns text',
+    'openai.generate_text returns JSON, with a temperature',
     async () => {
       const auth: AuthHandle = createDirectAuth(openaiGenerateText.auth, {
         type: 'apiKey',
@@ -31,10 +31,30 @@ liveDescribe('ai — live generate_text via direct transport', () => {
       const out = await openaiGenerateText.execute({
         auth,
         http,
+        props: {
+          prompt: 'Reply with this JSON and nothing else: {"word":"pong"}',
+          model: 'gpt-6-luna',
+          temperature: 0.2,
+          jsonOutput: true,
+        },
+      });
+      expect(JSON.parse(out.text)).toEqual({ word: 'pong' });
+      expect(out.incomplete).toBeUndefined();
+      console.log(`live: openai.generate_text → "${out.text.slice(0, 40)}"`);
+    },
+    30_000,
+  );
+  (openaiKey ? it : it.skip)(
+    'a saved gpt-4o-mini step answers, on gpt-6-luna once OpenAI has turned it off',
+    async () => {
+      const auth = createDirectAuth(openaiGenerateText.auth, { type: 'apiKey', value: openaiKey ?? '' });
+      const out = await openaiGenerateText.execute({
+        auth,
+        http,
         props: { prompt: 'Reply with the single word: pong', model: 'gpt-4o-mini', maxTokens: 16 },
       });
       nonEmpty(out.text);
-      console.log(`live: openai.generate_text → "${out.text.slice(0, 40)}"`);
+      console.log(`live: a saved gpt-4o-mini step ran on ${out.model}`);
     },
     30_000,
   );
