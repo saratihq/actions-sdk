@@ -77,6 +77,20 @@ describe('calendar.create_google_calendar_event', () => {
   });
 });
 
+describe('calendar date fields saved as ""', () => {
+  it('ends an event 30 minutes after its start, and says a blank start is missing', async () => {
+    const { auth, http, transport } = fake(() => ({ status: 200, headers: {}, data: { id: 'e1' } }));
+    const props = { calendarId: 'primary', title: 'Standup', end: '' };
+    await createEvent.execute({ auth, http, props: { ...props, start: '2026-07-10T10:00:00.000Z' } });
+    expect(transport.requests[0]!.body).toMatchObject({ end: { dateTime: '2026-07-10T10:30:00.000Z' } });
+    await expect(createEvent.execute({ auth, http, props: { ...props, start: '' } })).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'required prop "start" is missing',
+    });
+    expect(transport.requests).toHaveLength(1);
+  });
+});
+
 describe('calendar.google_calendar_get_events', () => {
   it('passes the time window + singleEvents ordering and follows nextPageToken', async () => {
     const { auth, http, transport } = fake((_req, i) =>

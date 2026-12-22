@@ -43,6 +43,9 @@ export const createIssue = defineAction({
 | `file` | a file handle |
 | `dateTime` | ISO 8601 string |
 
+A blank string for a `number`, `checkbox` or `dateTime` means "not set": the field takes its `defaultValue`,
+or is reported as missing when it is required. Every other kind receives a blank as it is.
+
 A `dropdown` can load its choices from the user's connection:
 
 ```ts

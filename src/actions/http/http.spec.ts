@@ -108,15 +108,33 @@ describe('http.send_request', () => {
   it.each([
     [undefined, undefined],
     [null, undefined],
+    ['', undefined],
+    [' ', undefined],
     [1, 1_000],
     [2.5, 2_500],
     ['120', 120_000],
-  ])('hands a time limit of %s to the client as %s ms', async (timeLimitSeconds, timeLimitMs) => {
+  ])('hands a time limit of %j to the client as %s ms', async (timeLimitSeconds, timeLimitMs) => {
     const http = new HttpClient();
     const request = jest.spyOn(http, 'request').mockResolvedValue({ status: 200, headers: {}, data: {} });
     await sendRequest.execute({ auth: noAuth, http, props: { url: 'https://api.test/x', timeLimitSeconds } });
     expect(request.mock.calls[0]![2].timeLimitMs).toBe(timeLimitMs);
     expect('timeLimitMs' in request.mock.calls[0]![2]).toBe(timeLimitMs !== undefined);
+  });
+
+  it('sends the request of a step saved with its time limit cleared', async () => {
+    const server = await startLoopbackServer();
+    try {
+      await withAllowedHosts('127.0.0.1', async () => {
+        const out = await sendRequest.execute({
+          auth: createDirectAuth({ type: 'none' }, { type: 'none' }),
+          props: { url: `http://127.0.0.1:${server.port}/`, timeLimitSeconds: '' },
+        });
+        expect(out.status).toBe(200);
+      });
+      expect(server.hits).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
   });
 
   it('is refused by the transport before reaching a private address (SSRF guard)', async () => {
