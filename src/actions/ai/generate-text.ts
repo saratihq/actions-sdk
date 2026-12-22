@@ -6,7 +6,7 @@ import { checkbox, dropdown, longText, number } from '../../core/props';
 import { type Ending, endingOf, type StopReasons, unfinished, unfinishedMessage } from './ending';
 import { asArray, asRecord } from './json';
 import { postModel } from './model-call';
-import { modelLabel, modelToRun, refuseRetiredModel } from './retired-models';
+import { modelLabel, modelToRun, refuseRetiredModel, retiredModels } from './retired-models';
 
 /** The "generate text" family: one prompt-in / text-out action per LLM provider, from a single factory. */
 
@@ -101,6 +101,7 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
         required: true,
         defaultValue: config.defaultModel,
         options: config.models.map((model) => ({ label: modelLabel(model), value: model })),
+        retired: retiredModels(config.slug),
       }),
       temperature: number({
         label: 'Temperature',

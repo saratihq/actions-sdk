@@ -1,7 +1,10 @@
 import { ActionError } from '../../core/errors';
 
 // Turned off by their vendor; one it reroutes, such as gemini-2.5-pro, still answers.
-const RETIRED = new Set(['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash', 'open-mistral-nemo']);
+const RETIRED: Readonly<Record<string, readonly string[]>> = {
+  gemini: ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash'],
+  mistral: ['open-mistral-nemo'],
+};
 
 // https://developers.openai.com/api/docs/deprecations names the day and the replacement for all four.
 const OPENAI_GPT_4_OFF = { by: 'gpt-6-luna', from: Date.UTC(2027, 0, 14), day: 'January 14, 2027' };
@@ -21,9 +24,14 @@ export function modelLabel(model: string): string {
   return replaced ? `${model} (${replaced.by} from ${replaced.day})` : model;
 }
 
+/** The models of a provider its vendor has turned off, or undefined for none. */
+export function retiredModels(provider: string): readonly string[] | undefined {
+  return RETIRED[provider];
+}
+
 /** Fails a call to a model its vendor has turned off, before it is sent, saying to pick another. */
 export function refuseRetiredModel(provider: string, model: string): void {
-  if (!RETIRED.has(model)) return;
+  if (!retiredModels(provider)?.includes(model)) return;
   throw new ActionError({
     code: 'invalid_input',
     message: `${provider}: ${model} has been retired and no longer answers; pick another model in this step`,

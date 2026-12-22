@@ -45,10 +45,20 @@ describe('a model its vendor has turned off', () => {
   it('is offered by no action, and one the vendor reroutes is not refused', () => {
     for (const { type, props } of actions) {
       for (const { value } of props.model.options as { value: string }[]) {
-        expect(() => refuseRetiredModel(type, value)).not.toThrow();
+        expect(() => refuseRetiredModel(type.replace('.generate_text', ''), value)).not.toThrow();
       }
     }
     expect(() => refuseRetiredModel('gemini', 'gemini-2.5-pro')).not.toThrow();
+  });
+
+  it('is named in the catalog, so a picker can say so beside a saved one', () => {
+    const named = actions.map((action) => [action.type, action.toManifest().props.model?.retired]);
+    expect(Object.fromEntries(named)).toEqual({
+      'claude.generate_text': undefined,
+      'gemini.generate_text': ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash'],
+      'mistral.generate_text': ['open-mistral-nemo'],
+      'openai.generate_text': undefined,
+    });
   });
 });
 

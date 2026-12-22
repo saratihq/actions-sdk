@@ -77,6 +77,8 @@ export interface DropdownSchema<V, R extends boolean> extends BasePropSchema<'dr
   readonly dynamic: boolean;
   /** Prop names this loader depends on; changing them re-runs the loader. */
   readonly refreshers?: string[];
+  /** Choices once offered that no longer work: a step saved with one keeps it, and its picker says so. */
+  readonly retired?: readonly V[];
 }
 
 export interface MultiSelectSchema<V, R extends boolean> extends BasePropSchema<'multiSelect', V[], R> {
@@ -137,7 +139,12 @@ export function dateTime<const R extends boolean = false>(o: CommonOptions<R> & 
 }
 
 export function dropdown<V, const R extends boolean = false>(
-  o: CommonOptions<R> & { options: OptionsSource<V>; refreshers?: string[]; defaultValue?: V },
+  o: CommonOptions<R> & {
+    options: OptionsSource<V>;
+    refreshers?: string[];
+    defaultValue?: V;
+    retired?: readonly V[];
+  },
 ): DropdownSchema<V, R> {
   return {
     kind: 'dropdown',
@@ -148,6 +155,7 @@ export function dropdown<V, const R extends boolean = false>(
     options: o.options,
     dynamic: typeof o.options === 'function',
     ...(o.refreshers !== undefined ? { refreshers: o.refreshers } : {}),
+    ...(o.retired !== undefined ? { retired: o.retired } : {}),
   };
 }
 

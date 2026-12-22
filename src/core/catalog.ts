@@ -23,6 +23,8 @@ export interface ManifestProp {
   defaultValue?: unknown;
   /** Present only for static dropdowns; dynamic pickers load at runtime. */
   options?: Array<DropdownOption<unknown>>;
+  /** Choices once offered that no longer work, for a picker to say so beside a saved one. */
+  retired?: readonly unknown[];
 }
 
 export interface ManifestEntry {
@@ -69,6 +71,7 @@ function propToManifest(schema: AnyPropSchema): ManifestProp {
   if ((schema.kind === 'dropdown' || schema.kind === 'multiSelect') && Array.isArray(schema.options)) {
     base.options = schema.options;
   }
+  if (schema.kind === 'dropdown' && schema.retired) base.retired = schema.retired;
   return base;
 }
 
