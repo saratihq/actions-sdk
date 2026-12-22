@@ -1,4 +1,6 @@
 import { FakeTransport, stubAuth } from '../../testing/fakes';
+import { withEnv } from '../../testing/loopback-server';
+import { STEP_OUTPUT_ENV } from '../limits';
 import { HttpClient } from './client';
 import { cursorInBody, linkHeader, paginate } from './pagination';
 import type { NormalizedResponse } from './types';
@@ -66,6 +68,22 @@ describe('paginate — Link header (GitHub shape)', () => {
     expect(items.map((i) => i.id)).toEqual([1, 2, 3]);
     expect(transport.requests[1]?.url).toBe('https://api.test/list?page=2');
   });
+
+  const next = (link: string): string | null =>
+    linkHeader()({ status: 200, headers: { link }, data: [] }, 'https://api.test/list');
+
+  it('finds the next page among others, also when its address holds a comma', () => {
+    const link =
+      '<https://api.test/list?page=1>; rel="prev", <https://api.test/list?fields=a,b&page=3> ; rel="next", <https://api.test/list?page=9>; rel="last"';
+    expect(next(link)).toBe('https://api.test/list?fields=a,b&page=3');
+    expect(next('<https://api.test/list?page=9>; rel="last"')).toBeNull();
+  });
+
+  it.each(['<', '<a', '<a>', '<a>;rel="', '<a> '])('reads a long header of %j in one pass', (part) => {
+    const started = Date.now();
+    expect(next(part.repeat(200_000))).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe('paginate — safety', () => {
@@ -84,5 +102,48 @@ describe('paginate — safety', () => {
         maxPages: 3,
       }),
     ).rejects.toMatchObject({ code: 'pagination_limit' });
+  });
+
+  /** `pages` pages with the same items each, collected where a step may return 1,000 bytes. */
+  const collect = (pages: number, items: unknown[]): Promise<unknown[]> => {
+    const transport = new FakeTransport((_, i) => res({ items, next: i + 1 < pages ? `${i + 1}` : '' }));
+    return withEnv({ [STEP_OUTPUT_ENV]: '1000' }, () =>
+      paginate<unknown>({
+        http: new HttpClient(),
+        auth: stubAuth(transport),
+        url: 'https://api.test/list',
+        extractItems: (r) => (r.data as { items: unknown[] }).items,
+        nextPage: cursorInBody({ cursorPath: ['next'], cursorParam: 'cursor' }),
+      }),
+    );
+  };
+  const refusal = (most: string): object => ({
+    code: 'pagination_limit',
+    retryable: false,
+    detail: { code: 'answer_too_large' },
+    message: `These pages hold more than ${most} together, the most a step can read. Ask for less, for example with a filter or a lower limit.`,
+  });
+
+  it('refuses pages that together hold more than one answer may', async () => {
+    expect(await collect(4, ['x'.repeat(996)])).toHaveLength(4);
+    await expect(collect(5, ['x'.repeat(996)])).rejects.toMatchObject(refusal('0 MB'));
+  });
+
+  it('refuses pages with too many lists and objects together', async () => {
+    const items = Array.from({ length: 99 }, () => ({}));
+    expect(await collect(5, items)).toHaveLength(495);
+    await expect(collect(6, items)).rejects.toMatchObject(refusal('500 lists and objects'));
+  });
+
+  it('takes a page of any number of items', async () => {
+    const transport = new FakeTransport(() => res(Array.from({ length: 300_000 }, (_, i) => i)));
+    const items = await paginate<number>({
+      http: new HttpClient(),
+      auth: stubAuth(transport),
+      url: 'https://api.test/list',
+      extractItems: (r) => r.data as number[],
+      nextPage: () => null,
+    });
+    expect(items).toHaveLength(300_000);
   });
 });

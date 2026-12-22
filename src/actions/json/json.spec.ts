@@ -1,5 +1,7 @@
 import { FakeTransport, stubAuth } from '../../testing/fakes';
 import type { JsonValue } from '../../core/http/types';
+import { STEP_OUTPUT_ENV } from '../../core/limits';
+import { withEnv } from '../../testing/loopback-server';
 import { convertJsonToText, convertTextToJson, jsonActions, mergeJson, runJsonataQuery } from './index';
 
 const noAuth = stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: {} })));
@@ -113,6 +115,20 @@ describe('json actions', () => {
         message: 'This query took too long. Make it simpler, or give it less data.',
       },
     );
+  });
+
+  it('refuses text with more lists and objects than a step can read', async () => {
+    const parse = (pieces: number): Promise<unknown> =>
+      convertTextToJson.execute({ auth: noAuth, props: { text: `[${'{},'.repeat(pieces - 2)}{}]` } });
+    await withEnv({ [STEP_OUTPUT_ENV]: '2000' }, async () => {
+      expect(await parse(1_000)).toMatchObject({ result: expect.any(Array) as unknown });
+      await expect(parse(1_001)).rejects.toMatchObject({
+        code: 'invalid_input',
+        retryable: false,
+        message:
+          'This text holds more than 1,000 lists and objects, the most a step can read. Give it less data.',
+      });
+    });
   });
 
   it('refuses to indent more than a step may return', async () => {

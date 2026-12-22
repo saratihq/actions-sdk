@@ -35,6 +35,7 @@ export const newChannel = defineTrigger({
     const channels = await listSlackChannels(http, auth, {
       types: props.types ?? 'public_channel',
       maxItems: MAX_TRACKED_CHANNELS,
+      anySize: true,
     });
     const priorKnown = await store.get<string[]>(KNOWN_CHANNELS_KEY);
     const known = new Set(priorKnown ?? []);

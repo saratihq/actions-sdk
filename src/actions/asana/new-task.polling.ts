@@ -46,6 +46,7 @@ export const newTask = defineTrigger({
       extractItems: (res) => (res.data as { data?: AsanaTask[] }).data ?? [],
       nextPage: cursorInBody({ cursorPath: ['next_page', 'offset'], cursorParam: 'offset' }),
       maxItems: MAX_ITEMS,
+      anySize: true,
     });
   },
   dedupeKey: (task) => task.gid,

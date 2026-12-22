@@ -1,5 +1,6 @@
 import type { ApiKeyScheme, AuthHandle } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
+import { pageCheck } from '../../core/http/pagination';
 import type { JsonValue } from '../../core/http/types';
 import type { DropdownOption } from '../../core/props';
 
@@ -78,12 +79,14 @@ export async function collectNotionQuery(
   maxPages = 25,
 ): Promise<NotionObject[]> {
   const objects: NotionObject[] = [];
+  const check = pageCheck();
   let cursor: string | undefined;
   for (let page = 0; page < maxPages; page += 1) {
     const remaining = maxResults - objects.length;
     const pageBody: Record<string, JsonValue> = { ...body, page_size: Math.min(100, Math.max(1, remaining)) };
     if (cursor) pageBody.start_cursor = cursor;
     const res = await http.post<NotionSearchResult>(url, { auth, headers: NOTION_HEADERS, body: pageBody });
+    check(res.data.results);
     objects.push(...res.data.results);
     if (objects.length >= maxResults) return objects.slice(0, maxResults);
     if (!res.data.has_more || !res.data.next_cursor) return objects;

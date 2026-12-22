@@ -42,7 +42,7 @@ export function channelLabel(channel: SlackChannel): string {
 export async function listSlackChannels(
   http: HttpClient,
   auth: AuthHandle,
-  options: { types?: string; maxItems?: number } = {},
+  options: { types?: string; maxItems?: number; anySize?: boolean } = {},
 ): Promise<SlackChannel[]> {
   return paginate<SlackChannel>({
     http,
@@ -52,6 +52,7 @@ export async function listSlackChannels(
     extractItems: (res) => assertSlackOk(res.data as ConversationsListResponse).channels ?? [],
     nextPage: cursorInBody({ cursorPath: ['response_metadata', 'next_cursor'], cursorParam: 'cursor' }),
     maxItems: options.maxItems ?? DEFAULT_MAX_CHANNELS,
+    anySize: options.anySize,
   });
 }
 

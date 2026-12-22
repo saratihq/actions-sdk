@@ -116,7 +116,9 @@ connection then dials, with or without a proxy, and every redirect hop is judged
 - **`STEP_OUTPUT_MAX_BYTES`:** the most text or JSON a step works out, in bytes. Unset, or not a
   number of 0 or more, it is 4 MB (4194304). Set it to what your host lets a step return.
 - **Responses:** a step reads four times that as text or JSON, so 16 MB unless set, counted after
-  decompression, and stops there with an error.
+  decompression, and stops there with an error. All pages of a list together may hold as much.
+- **Lists and objects:** one response, or all pages together, may hold one for every two bytes of that
+  variable, so 2,097,152 unless set. _Convert Text to Json_ takes as many.
 - **`0`:** no limit for a response, and 16 MB for what a step works out.
 - **Files:** 25 MB each, read, made or downloaded, whatever the variable says.
 - **Time and memory:** a step that uses a library or a pattern you typed runs in a Node process of its

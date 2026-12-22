@@ -51,6 +51,42 @@ describe('csv actions', () => {
     ]);
   });
 
+  it.each([
+    ['a quote inside a cell', 'a"b,c"d,e', [['ab,cd', 'e']]],
+    ['text after a closing quote', '"a"b,"c" ', [['ab', 'c ']]],
+    ['doubled quotes', '"""",""""""', [['"', '""']]],
+    ['a quote left open', '"a,b\nc', [['a,b\nc']]],
+    ['carriage returns outside quotes only', 'a\r\n"b\r\n"\r\n', [['a'], ['b\r\n']]],
+    [
+      'a short cell after a long one',
+      'long cell,b\n,c',
+      [
+        ['long cell', 'b'],
+        ['', 'c'],
+      ],
+    ],
+    [
+      'accents and emoji',
+      'é,ÿ,€\n👍🏽,"ab👍"',
+      [
+        ['é', 'ÿ', '€'],
+        ['👍🏽', 'ab👍'],
+      ],
+    ],
+  ])('reads %s', async (_label, csv, result) => {
+    expect(await convertCsvToJson.execute({ auth: noAuth, props: { csv, hasHeader: false } })).toEqual({
+      result,
+    });
+  });
+
+  it('reads one cell of many characters without a copy for each', async () => {
+    const cell = 'word '.repeat(700_000);
+    const before = process.memoryUsage().heapUsed;
+    const out = await convertCsvToJson.execute({ auth: noAuth, props: { csv: `note\n"${cell}"` } });
+    expect((process.memoryUsage().heapUsed - before) / cell.length).toBeLessThan(8);
+    expect(out.result).toEqual([{ note: cell }]);
+  });
+
   it('serialises objects to CSV, quoting where needed', async () => {
     const out = await convertJsonToCsv.execute({
       auth: noAuth,

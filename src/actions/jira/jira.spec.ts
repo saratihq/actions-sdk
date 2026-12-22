@@ -1,6 +1,8 @@
 import { HttpClient } from '../../core/http/client';
 import type { NormalizedRequest, NormalizedResponse } from '../../core/http/types';
+import { STEP_OUTPUT_ENV } from '../../core/limits';
 import { FakeTransport, stubAuth } from '../../testing/fakes';
+import { withEnv } from '../../testing/loopback-server';
 import { addComment, listComments } from './comments';
 import { createIssue, getIssue, searchIssues, updateIssue } from './issues';
 
@@ -243,6 +245,25 @@ describe('jira.add_comment', () => {
         content: [{ type: 'paragraph', content: [{ type: 'text', text: 'looks good' }] }],
       },
     });
+  });
+
+  it('refuses a document with more lists and objects than a step can read, and posts nothing', async () => {
+    const { auth, http, transport } = managed(() => ({ status: 201, headers: {}, data: {} }));
+    const comment = JSON.stringify(Array.from({ length: 1_000 }, () => ({})));
+    await withEnv({ [STEP_OUTPUT_ENV]: '2000' }, () =>
+      expect(
+        addComment.execute({
+          auth,
+          http,
+          props: { instanceUrl: INSTANCE, issueIdOrKey: 'ENG-1', comment, isAdf: true },
+        }),
+      ).rejects.toMatchObject({
+        code: 'invalid_input',
+        message:
+          'This comment holds more than 1,000 lists and objects, the most a step can read. Give it less data.',
+      }),
+    );
+    expect(actionRequests(transport)).toHaveLength(0);
   });
 });
 

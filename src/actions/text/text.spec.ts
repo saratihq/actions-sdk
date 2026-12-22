@@ -255,11 +255,12 @@ describe('text actions that run in a process of their own', () => {
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves a short plain search where it is', async () => {
+  it('leaves a short plain search and a short slug where they are', async () => {
     await replace.execute({ auth: noAuth, props: { text, find: 'a', replacement: 'x' } });
     await find.execute({ auth: noAuth, props: { text, pattern: 'B', caseInsensitive: true } });
     await findAll.execute({ auth: noAuth, props: { text, pattern: '.' } });
     await split.execute({ auth: noAuth, props: { text, delimiter: '1' } });
+    await slugify.execute({ auth: noAuth, props: { text } });
     expect(spawn).not.toHaveBeenCalled();
   });
 
@@ -300,6 +301,12 @@ describe('text actions that run in a process of their own', () => {
       find,
       { text: `${'a'.repeat(2_000_000)}.`, pattern: '.' },
       { found: true, index: 2_000_000, match: '.' },
+    ],
+    [
+      'makes a slug of a long text',
+      slugify,
+      { text: ` Hé, ${'É!'.repeat(50_000)}` },
+      { slug: `he${'-e'.repeat(50_000)}` },
     ],
   ] as const)('%s in a process of its own', async (_label, action, props, expected) => {
     const spawn = jest.spyOn(childProcess, 'spawn');

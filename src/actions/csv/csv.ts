@@ -12,13 +12,38 @@ import type * as Work from './excel.work';
  * Keep `exceljs`, not `xlsx@0.18.5` (frozen, unpatched CVEs); legacy binary `.xls` is rejected.
  */
 
+/** Collects one cell after another in the same few bytes, so none is built up piece by piece or keeps the whole text in memory. */
+class CellWriter {
+  private readonly wide: boolean;
+  private readonly units: Uint8Array | Uint16Array;
+  private readonly bytes: Buffer;
+  private size = 0;
+
+  constructor(text: string) {
+    this.wide = /[^\0-\xff]/.test(text);
+    this.units = this.wide ? new Uint16Array(text.length) : new Uint8Array(text.length);
+    this.bytes = Buffer.from(this.units.buffer);
+  }
+
+  add(char: string): void {
+    this.units[this.size++] = char.charCodeAt(0);
+  }
+
+  /** The cell collected so far; the next one starts empty. */
+  take(): string {
+    const end = this.size;
+    this.size = 0;
+    return this.wide ? this.bytes.toString('utf16le', 0, 2 * end) : this.bytes.toString('latin1', 0, end);
+  }
+}
+
 /** Parse CSV text into a matrix of string cells (RFC-4180 quoting rules). */
 function parseCsv(input: string, delimiter: string): string[][] {
   const d = delimiter.length > 0 ? delimiter.charAt(0) : ',';
   const most = answerLimitBytes();
   const rows: string[][] = [];
   let row: string[] = [];
-  let field = '';
+  const cell = new CellWriter(input);
   let inQuotes = false;
   let i = 0;
   let separators = 0;
@@ -27,7 +52,7 @@ function parseCsv(input: string, delimiter: string): string[][] {
     if (inQuotes) {
       if (c === '"') {
         if (input.charAt(i + 1) === '"') {
-          field += '"';
+          cell.add(c);
           i += 2;
           continue;
         }
@@ -35,7 +60,7 @@ function parseCsv(input: string, delimiter: string): string[][] {
         i += 1;
         continue;
       }
-      field += c;
+      cell.add(c);
       i += 1;
       continue;
     }
@@ -48,23 +73,21 @@ function parseCsv(input: string, delimiter: string): string[][] {
       inQuotes = true;
       i += 1;
     } else if (c === d) {
-      row.push(field);
-      field = '';
+      row.push(cell.take());
       i += 1;
     } else if (c === '\r') {
       i += 1; // normalise CRLF — the LF that follows closes the row
     } else if (c === '\n') {
-      row.push(field);
+      row.push(cell.take());
       rows.push(row);
       row = [];
-      field = '';
       i += 1;
     } else {
-      field += c;
+      cell.add(c);
       i += 1;
     }
   }
-  row.push(field);
+  row.push(cell.take());
   rows.push(row);
   // A file ending in a newline yields a trailing empty row — drop it.
   const last = rows[rows.length - 1];

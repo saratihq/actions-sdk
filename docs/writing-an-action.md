@@ -43,8 +43,8 @@ export const createIssue = defineAction({
 | `file`                    | a file handle                                                         |
 | `dateTime`                | ISO 8601 string                                                       |
 
-A blank string for a `number`, `checkbox` or `dateTime` means "not set": the field takes its `defaultValue`,
-or is reported as missing when it is required. Every other kind receives a blank as it is.
+A blank string for a `number`, `checkbox`, `dateTime`, `file` or `multiSelect` means "not set": the field
+takes its `defaultValue`, or is reported as missing when it is required. Every other kind receives a blank as it is.
 
 A `dropdown` can load its choices from the user's connection:
 
@@ -218,11 +218,19 @@ A step that needs no library runs in the service itself, so its work grows with 
 faster. Where its result can grow faster, as a table does with its widest cell, work out the size
 first and refuse it with `assertFits` (`src/core/limits.ts`).
 
-|                                 | Most                                                            |
-| ------------------------------- | --------------------------------------------------------------- |
-| Text or data a step works out   | `STEP_OUTPUT_MAX_BYTES`, 4 MB unless set; 16 MB where it is `0` |
-| Text or data in one response    | four times that, 16 MB unless set; no limit where it is `0`     |
-| A file read, made or downloaded | 25 MB                                                           |
+|                                 | Most                                                                         |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| Text or data a step works out   | `STEP_OUTPUT_MAX_BYTES`, 4 MB unless set; 16 MB where it is `0`              |
+| Text or data in one response    | four times that, 16 MB unless set; no limit where it is `0`                  |
+| Lists and objects in it         | half `STEP_OUTPUT_MAX_BYTES`, 2,097,152 unless set; no limit where it is `0` |
+| A file read, made or downloaded | 25 MB                                                                        |
+
+All pages of a list together may hold as much as one response. `paginate` counts them; where a provider
+needs a page loop of its own, give each page's items to a `pageCheck()` (`src/core/http/pagination.ts`).
+What the action drops afterwards counts too, so leave it out in `extractItems`, as _List issues_ does with a
+pull request's text.
+A trigger's poll counts nothing (`anySize: true`): once refused, it would be refused every time.
+Before `JSON.parse` on text a person gives, call `assertReadable` (`src/core/limits.ts`).
 
 ## Testing
 
