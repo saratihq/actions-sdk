@@ -3,6 +3,7 @@ import { firstCandidate, geminiEnding } from '../gemini';
 import { asArray, asRecord } from '../json';
 import {
   answeredCalls,
+  answersToolResults,
   boundToolChoice,
   completedTurn,
   normalizeUsage,
@@ -179,7 +180,7 @@ function carriesSignature(part: unknown): boolean {
   return typeof signature === 'string' && signature.length > 0;
 }
 
-function parseResponse(data: unknown): AgentModelResult {
+function parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult {
   const ending = geminiEnding(data);
   const candidate = firstCandidate(data);
   if (!candidate && ending.kind === 'finished') throwNoTurn('gemini');
@@ -217,12 +218,13 @@ function parseResponse(data: unknown): AgentModelResult {
   const replay = parts.some(carriesSignature)
     ? { provider: 'gemini' as const, content: parts as JsonValue }
     : undefined;
-  return completedTurn('gemini', ending, {
+  const turn: AgentModelResult = {
     ...(text ? { text } : {}),
     toolCalls,
     ...(usage ? { usage } : {}),
     ...(replay ? { replay } : {}),
-  });
+  };
+  return completedTurn('gemini', ending, turn, candidate?.finishReason === 'STOP' && answersToolResults(req));
 }
 
 /** Gemini generateContent tool-aware adapter. */

@@ -60,7 +60,7 @@ export interface AgentUsage {
 
 /** One normalized model turn; an empty `toolCalls` is the final answer. */
 export interface AgentModelResult {
-  /** Absent when the turn wrote none: it called tools, or it is a Claude turn that ended on tool results with nothing to add. */
+  /** Absent when the turn wrote none: it called tools, or it ended on tool results with nothing to add. */
   text?: string;
   toolCalls: AgentToolCall[];
   usage?: AgentUsage;
@@ -89,6 +89,6 @@ export interface AgentModelAdapter {
   /** Non-secret headers this provider requires (e.g. `anthropic-version`). */
   extraHeaders?: Record<string, string>;
   buildBody(req: AgentModelRequest): JsonValue;
-  /** `req` is the request answered; without it, a Claude turn that ended empty after tool results fails. */
+  /** `req` is the request answered; without it, a turn that ended empty after tool results fails. */
   parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult;
 }
