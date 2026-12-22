@@ -155,3 +155,113 @@ describe('HttpClient — a caller abort', () => {
     expect(transport.requests).toHaveLength(1);
   });
 });
+
+describe('HttpClient — a time limit on the whole call', () => {
+  const silent = (): FakeTransport => {
+    const transport = new FakeTransport(() => ok({}));
+    const record = transport.send.bind(transport);
+    jest.spyOn(transport, 'send').mockImplementation(async (req) => {
+      await record(req);
+      return new Promise<never>(() => undefined);
+    });
+    return transport;
+  };
+  const failureOf = (call: Promise<unknown>): Promise<unknown> => call.catch((err: unknown) => err);
+
+  it.each(['GET', 'POST'] as const)(
+    'ends a %s nobody answers at the limit, sent once and saying what the limit was',
+    async (method) => {
+      const transport = silent();
+      const started = Date.now();
+      const failure = await failureOf(
+        new HttpClient({ retry: FAST_RETRY }).request(method, 'https://api.test/x', {
+          auth: stubAuth(transport),
+          timeLimitMs: 1_000,
+        }),
+      );
+      expect(failure).toBeInstanceOf(ActionError);
+      expect(failure).toMatchObject({
+        code: 'transport_timeout',
+        status: 0,
+        retryable: true,
+        message: 'time limit of 1 second reached',
+      });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(990);
+      expect(transport.requests).toHaveLength(1);
+      expect(transport.requests[0]!.signal!.aborted).toBe(true);
+    },
+  );
+
+  it('covers every try together, and names the last failure', async () => {
+    const transport = silent();
+    const failure = await failureOf(
+      new HttpClient({ retry: { ...FAST_RETRY, retries: 1_000 } }).get('https://api.test/x', {
+        auth: stubAuth(transport),
+        timeoutMs: 50,
+        timeLimitMs: 400,
+      }),
+    );
+    expect(failure).toMatchObject({
+      message: 'time limit of 0.4 seconds reached; the last failed try: request timed out after 50ms',
+    });
+    expect(transport.requests.length).toBeGreaterThan(1);
+    expect(transport.requests.length).toBeLessThanOrEqual(8);
+  });
+
+  it.each([
+    ['the backoff', {}],
+    ['a Retry-After wait', { 'retry-after': '5' }],
+  ])('covers %s between tries', async (_label, headers) => {
+    const transport = new FakeTransport(() => ok({ message: 'busy' }, 503, headers));
+    const started = Date.now();
+    const failure = await failureOf(
+      new HttpClient({ retry: { retries: 3, baseDelayMs: 5_000, jitter: false } }).get('https://api.test/x', {
+        auth: stubAuth(transport),
+        timeLimitMs: 100,
+      }),
+    );
+    expect(failure).toMatchObject({
+      code: 'transport_timeout',
+      message: 'time limit of 0.1 seconds reached; the last failed try: HTTP 503: busy',
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('never sends a POST again once it may have arrived, however much of the limit is left', async () => {
+    const transport = silent();
+    const failure = await failureOf(
+      new HttpClient({ retry: FAST_RETRY }).post('https://api.test/charge', {
+        auth: stubAuth(transport),
+        body: { amount: 1 },
+        timeoutMs: 20,
+        timeLimitMs: 5_000,
+      }),
+    );
+    expect(failure).toMatchObject({ message: 'request timed out after 20ms' });
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('leaves an answer inside the limit, and a failure no retry would help, as they are', async () => {
+    const auth = (status: number) => stubAuth(new FakeTransport(() => ok({ message: 'm' }, status)));
+    const client = new HttpClient({ retry: FAST_RETRY });
+    await expect(
+      client.get('https://api.test/x', { auth: auth(200), timeLimitMs: 5_000 }),
+    ).resolves.toMatchObject({ status: 200 });
+    await expect(
+      client.get('https://api.test/x', { auth: auth(404), timeLimitMs: 5_000 }),
+    ).rejects.toMatchObject({ code: 'http_error', status: 404, message: 'HTTP 404: m' });
+  });
+
+  it('still ends as a caller abort when the caller stops first', async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    await expect(
+      new HttpClient().get('https://api.test/x', {
+        auth: stubAuth(silent()),
+        signal: controller.signal,
+        timeLimitMs: 5_000,
+      }),
+    ).rejects.toMatchObject({ message: 'request aborted by caller', retryable: false });
+  });
+});

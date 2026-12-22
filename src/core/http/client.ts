@@ -42,6 +42,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Override the client's default timeout for this call. */
   timeoutMs?: number;
+  /** Bound on the whole call, every attempt and the waits between them included. Default: none. */
+  timeLimitMs?: number;
   /** Force (or forbid) retry for a method whose natural idempotency says otherwise. */
   idempotent?: boolean;
   /** Return the response even on non-2xx instead of throwing. Default: throw. */
@@ -138,11 +140,19 @@ export class HttpClient {
     const finalUrl = appendQuery(url, options.query);
     const idempotent = options.idempotent ?? IDEMPOTENT_METHODS.has(method);
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
+    const limit = options.timeLimitMs === undefined ? undefined : AbortSignal.timeout(options.timeLimitMs);
+    const stop =
+      limit && options.signal ? AbortSignal.any([limit, options.signal]) : (limit ?? options.signal);
+    let lastFailure: NormalizedFailure | null = null;
+    const stopped = (): ActionError =>
+      options.timeLimitMs === undefined || options.signal?.aborted
+        ? callerAborted()
+        : timeLimitReached(options.timeLimitMs, lastFailure);
 
     let attempt = 0;
     for (;;) {
-      if (options.signal?.aborted) throw callerAborted();
-      const { signal, expired, dispose } = withTimeout(timeoutMs, options.signal);
+      if (stop?.aborted) throw stopped();
+      const { signal, expired, dispose } = withTimeout(timeoutMs, stop);
       const request: NormalizedRequest = {
         method,
         url: finalUrl,
@@ -180,7 +190,7 @@ export class HttpClient {
         dispose();
       }
 
-      if (options.signal?.aborted) throw callerAborted();
+      if (stop?.aborted) throw stopped();
 
       // A request that may have arrived (a lost connection, or a timeout while waiting) is resent only when resending is safe.
       const neverSent =
@@ -201,9 +211,10 @@ export class HttpClient {
         });
       }
 
+      lastFailure = failure;
       const wait = retryAfterMs ?? backoffDelay(attempt, this.retry);
-      await sleep(Math.min(wait, this.retry.maxDelayMs), options.signal).catch(() => {
-        throw callerAborted();
+      await sleep(Math.min(wait, this.retry.maxDelayMs), stop).catch(() => {
+        throw stopped();
       });
       attempt += 1;
     }
@@ -216,6 +227,17 @@ function callerAborted(): ActionError {
     message: 'request aborted by caller',
     status: 0,
     retryable: false,
+  });
+}
+
+function timeLimitReached(limitMs: number, lastFailure: NormalizedFailure | null): ActionError {
+  const seconds = limitMs / 1000;
+  const last = lastFailure ? `; the last failed try: ${lastFailure.message}` : '';
+  return new ActionError({
+    code: 'transport_timeout',
+    message: `time limit of ${seconds} second${seconds === 1 ? '' : 's'} reached${last}`,
+    status: 0,
+    retryable: true,
   });
 }
 

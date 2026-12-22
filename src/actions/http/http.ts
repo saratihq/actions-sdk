@@ -1,7 +1,7 @@
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { HttpMethod, JsonValue, QueryValue } from '../../core/http/types';
-import { checkbox, dropdown, json, shortText } from '../../core/props';
+import { checkbox, dropdown, json, number, shortText } from '../../core/props';
 
 /**
  * HTTP utilities — no-auth actions; callers bring their own credentials via `headers`.
@@ -40,6 +40,20 @@ function toQueryRecord(value: JsonValue | undefined): Record<string, QueryValue>
   return out;
 }
 
+const MIN_TIME_LIMIT_SECONDS = 1;
+const MAX_TIME_LIMIT_SECONDS = 120;
+
+function timeLimitMs(seconds: number): number {
+  if (seconds < MIN_TIME_LIMIT_SECONDS || seconds > MAX_TIME_LIMIT_SECONDS) {
+    throw new ActionError({
+      code: 'invalid_input',
+      message: `the time limit must be from ${MIN_TIME_LIMIT_SECONDS} to ${MAX_TIME_LIMIT_SECONDS} seconds, not ${seconds}`,
+      retryable: false,
+    });
+  }
+  return Math.round(seconds * 1000);
+}
+
 const METHODS_WITHOUT_BODY = new Set<HttpMethod>(['GET', 'HEAD']);
 
 export const SEND_REQUEST_TYPE = 'http.send_request';
@@ -76,6 +90,11 @@ export const sendRequest = defineAction({
     }),
     body: json({ label: 'Body', description: 'A JSON request body.', required: false }),
     failOnError: checkbox({ label: 'Fail on non-2xx response', required: false, defaultValue: true }),
+    timeLimitSeconds: number({
+      label: 'Time limit (seconds)',
+      description: `Stop the request after this long, retries and the waits between them included: ${MIN_TIME_LIMIT_SECONDS} to ${MAX_TIME_LIMIT_SECONDS}. Leave empty for no overall limit. Either way, a single try stops after 30 seconds.`,
+      required: false,
+    }),
   },
   async run({ auth, props, http }): Promise<SendRequestResult> {
     const method = props.method ?? 'GET';
@@ -85,6 +104,7 @@ export const sendRequest = defineAction({
       query: toQueryRecord(props.queryParams),
       ...(props.body !== undefined && !METHODS_WITHOUT_BODY.has(method) ? { body: props.body } : {}),
       throwOnError: props.failOnError ?? true,
+      ...(props.timeLimitSeconds !== undefined ? { timeLimitMs: timeLimitMs(props.timeLimitSeconds) } : {}),
     });
     return { status: res.status, headers: res.headers, body: res.data };
   },

@@ -1,4 +1,5 @@
 import { createDirectAuth } from '../../core/auth-factories';
+import { HttpClient } from '../../core/http/client';
 import type { NormalizedResponse } from '../../core/http/types';
 import { FakeTransport, stubAuth } from '../../testing/fakes';
 import { startLoopbackServer, withAllowedHosts } from '../../testing/loopback-server';
@@ -61,6 +62,61 @@ describe('http.send_request', () => {
       retryable: false,
       message: 'invalid URL: "example.com/api"',
     });
+  });
+
+  it.each(['GET', 'POST'] as const)(
+    'gives up on a server that never answers a %s at its time limit, having reached it once',
+    async (method) => {
+      let closed: () => void;
+      const hungUp = new Promise<void>((resolve) => (closed = resolve));
+      const server = await startLoopbackServer((_req, res) => void res.on('close', () => closed()));
+      try {
+        await withAllowedHosts('127.0.0.1', async () => {
+          await expect(
+            sendRequest.execute({
+              auth: createDirectAuth({ type: 'none' }, { type: 'none' }),
+              props: { method, url: `http://127.0.0.1:${server.port}/slow`, timeLimitSeconds: 1 },
+            }),
+          ).rejects.toMatchObject({ code: 'transport_timeout', message: 'time limit of 1 second reached' });
+        });
+        await hungUp;
+        expect(server.hits).toHaveLength(1);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  it.each([0, -5, 0.5, 121])(
+    'refuses a time limit of %s seconds before sending anything',
+    async (seconds) => {
+      const transport = new FakeTransport(() => ({ status: 200, headers: {}, data: {} }));
+      await expect(
+        sendRequest.execute({
+          auth: stubAuth(transport),
+          props: { url: 'https://api.test/x', timeLimitSeconds: seconds },
+        }),
+      ).rejects.toMatchObject({
+        code: 'invalid_input',
+        retryable: false,
+        message: `the time limit must be from 1 to 120 seconds, not ${seconds}`,
+      });
+      expect(transport.requests).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    [undefined, undefined],
+    [null, undefined],
+    [1, 1_000],
+    [2.5, 2_500],
+    ['120', 120_000],
+  ])('hands a time limit of %s to the client as %s ms', async (timeLimitSeconds, timeLimitMs) => {
+    const http = new HttpClient();
+    const request = jest.spyOn(http, 'request').mockResolvedValue({ status: 200, headers: {}, data: {} });
+    await sendRequest.execute({ auth: noAuth, http, props: { url: 'https://api.test/x', timeLimitSeconds } });
+    expect(request.mock.calls[0]![2].timeLimitMs).toBe(timeLimitMs);
+    expect('timeLimitMs' in request.mock.calls[0]![2]).toBe(timeLimitMs !== undefined);
   });
 
   it('is refused by the transport before reaching a private address (SSRF guard)', async () => {
