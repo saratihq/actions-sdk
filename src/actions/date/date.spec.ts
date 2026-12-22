@@ -110,6 +110,43 @@ describe('date actions', () => {
     expect(doy.result).toMatch(/-12-25$/);
   });
 
+  describe('next day of week', () => {
+    const nextFrom = (dayOfWeek: unknown): Promise<{ result: string }> =>
+      nextDayOfWeek.execute({ auth: noAuth, props: { dayOfWeek } });
+
+    afterEach(() => jest.useRealTimers());
+
+    it('is the first such day after today, from any day to any day', async () => {
+      for (let from = 0; from < 7; from += 1) {
+        // 2026-12-27 is a Sunday, so the week crosses a year.
+        jest.useFakeTimers({ now: Date.UTC(2026, 11, 27 + from, 23, 59, 59) });
+        const results = await Promise.all([0, 1, 2, 3, 4, 5, 6].map((day) => nextFrom(day)));
+        const ahead = results.map(
+          ({ result }) => (Date.parse(result) - Date.UTC(2026, 11, 27 + from)) / 86_400_000,
+        );
+        expect(ahead).toEqual([0, 1, 2, 3, 4, 5, 6].map((day) => (day > from ? day - from : day - from + 7)));
+      }
+    });
+
+    it.each([
+      ['1', '2026-12-28'],
+      [7, '2027-01-03'],
+      [-1, '2027-01-02'],
+      ['', '2027-01-03'],
+    ])('reads %j as it always has', async (dayOfWeek, result) => {
+      jest.useFakeTimers({ now: Date.UTC(2026, 11, 27) });
+      expect(await nextFrom(dayOfWeek)).toEqual({ result });
+    });
+
+    it.each(['Monday', 2.5, '2.5', 'Infinity', {}])('refuses %j, which is no day', async (dayOfWeek) => {
+      await expect(nextFrom(dayOfWeek)).rejects.toMatchObject({
+        code: 'invalid_input',
+        retryable: false,
+        message: 'Day of week must be a whole number from 0 (Sunday) to 6 (Saturday)',
+      });
+    });
+  });
+
   it('computes previous-month boundaries', async () => {
     const first = await firstDayOfPreviousMonth.execute({ auth: noAuth, props: {} });
     const last = await lastDayOfPreviousMonth.execute({ auth: noAuth, props: {} });

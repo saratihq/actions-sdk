@@ -115,10 +115,21 @@ connection then dials, with or without a proxy, and every redirect hop is judged
 - **Tests:** passing `fetchImpl` to `createDirectAuth` replaces `guardedFetch` and so switches
   the guard off.
 
+## Limits
+
+- **`STEP_OUTPUT_MAX_BYTES`:** the most text or JSON a step works out, in bytes. Unset, or not a
+  number of 0 or more, it is 4 MB (4194304). Set it to what your host lets a step return.
+- **Responses:** a step reads four times that as text or JSON, so 16 MB unless set, counted after
+  decompression, and stops there with an error.
+- **`0`:** no limit for a response, and 16 MB for what a step works out.
+- **Files:** 25 MB each, read, made or downloaded, whatever the variable says.
+- **Time and memory:** a step that uses a library or a pattern you typed runs in a Node process of its
+  own, which has 5 seconds (60 for PDF and Excel files) and 512 MB. The host needs to let this
+  package start processes, and two run at once, plus one for files.
+
 ## Included actions
 
-Auth-free utility actions with zero runtime dependencies (Node built-ins only) — they run
-in-process and offline:
+Auth-free utility actions with zero runtime dependencies (Node built-ins only) — they run offline:
 
 | App          | Actions                                      | App           | Actions                           |
 | ------------ | -------------------------------------------- | ------------- | --------------------------------- |

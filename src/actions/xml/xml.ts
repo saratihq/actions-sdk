@@ -1,37 +1,10 @@
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
-
 import { defineAction } from '../../core/action';
-import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
+import { isolated } from '../../core/isolated';
 import { checkbox, json, longText, shortText } from '../../core/props';
+import type * as Work from './xml.work';
 
-function escapeXml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/** Coerce a JSON key into a valid XML element name. */
-function tagName(key: string): string {
-  const cleaned = key.replace(/[^a-zA-Z0-9_.-]/g, '_');
-  return /^[a-zA-Z_]/.test(cleaned) ? cleaned : `_${cleaned}`;
-}
-
-/** Serialise one value under `key`; arrays repeat the tag, objects nest, scalars become text. */
-function serialize(value: JsonValue, key: string, indent: string): string {
-  if (Array.isArray(value)) {
-    return value.map((item) => serialize(item, key, indent)).join('\n');
-  }
-  const name = tagName(key);
-  if (value === null) return `${indent}<${name}/>`;
-  if (typeof value === 'object') {
-    const children = Object.entries(value)
-      .map(([k, v]) => serialize(v, k, `${indent}  `))
-      .join('\n');
-    return children.length > 0
-      ? `${indent}<${name}>\n${children}\n${indent}</${name}>`
-      : `${indent}<${name}/>`;
-  }
-  return `${indent}<${name}>${escapeXml(String(value))}</${name}>`;
-}
+const xml = isolated<typeof Work>(require.resolve('./xml.work'));
 
 export const JSON_TO_XML_TYPE = 'xml.convert_json_to_xml';
 export interface JsonToXmlResult {
@@ -46,22 +19,9 @@ export const convertJsonToXml = defineAction({
     data: json({ label: 'JSON', required: true }),
     rootName: shortText({ label: 'Root element name', required: false, defaultValue: 'root' }),
   },
-  run: ({ props }): Promise<JsonToXmlResult> => {
-    const root = tagName(props.rootName && props.rootName.length > 0 ? props.rootName : 'root');
-    const data = props.data;
-    let body: string;
-    if (Array.isArray(data)) {
-      body = data.map((item) => serialize(item, 'item', '  ')).join('\n');
-    } else if (typeof data === 'object' && data !== null) {
-      body = Object.entries(data)
-        .map(([k, v]) => serialize(v, k, '  '))
-        .join('\n');
-    } else {
-      body = `  ${escapeXml(String(data ?? ''))}`;
-    }
-    const result = `<?xml version="1.0" encoding="UTF-8"?>\n<${root}>\n${body}\n</${root}>`;
-    return Promise.resolve({ result });
-  },
+  run: async ({ props }): Promise<JsonToXmlResult> => ({
+    result: await xml('xmlOf', 'JSON', { data: props.data, rootName: props.rootName }),
+  }),
 });
 
 export const XML_TO_JSON_TYPE = 'xml.convert_xml_to_json';
@@ -82,19 +42,10 @@ export const convertXmlToJson = defineAction({
       defaultValue: false,
     }),
   },
-  run: ({ props }): Promise<XmlToJsonResult> => {
-    const validation = XMLValidator.validate(props.xml);
-    if (validation !== true) {
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `Invalid XML: ${validation.err.msg}`,
-        retryable: false,
-      });
-    }
-    const parser = new XMLParser({
+  run: async ({ props }): Promise<XmlToJsonResult> => ({
+    result: await xml('jsonOf', 'XML', {
+      xml: props.xml,
       ignoreAttributes: props.ignoreAttributes ?? false,
-      ignoreDeclaration: true,
-    });
-    return Promise.resolve({ result: parser.parse(props.xml) as JsonValue });
-  },
+    }),
+  }),
 });
