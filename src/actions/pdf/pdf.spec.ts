@@ -175,5 +175,10 @@ describe('pdf actions', () => {
       code: 'invalid_input',
       message: 'PDF file 2 is larger than 25 MB, the most a step can read.',
     });
+    for (const action of [extractText, pdfPageCount]) {
+      await expect(
+        action.execute({ auth: noAuth, props: { file: { filename: 'a.pdf', data } } }),
+      ).rejects.toMatchObject({ message: 'PDF File is larger than 25 MB, the most a step can read.' });
+    }
   });
 });

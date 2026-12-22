@@ -20,9 +20,10 @@ function assertPages(count: number): void {
 }
 
 export async function textOf(file: unknown): Promise<string> {
+  const bytes = toBytes(file, 'PDF File');
   try {
     const unpdf = (await importEsm('unpdf')) as UnpdfModule;
-    const pdf = await unpdf.getDocumentProxy(toBytes(file, 'PDF File'));
+    const pdf = await unpdf.getDocumentProxy(bytes);
     const { text } = await unpdf.extractText(pdf, { mergePages: true });
     return text;
   } catch (err) {
@@ -31,8 +32,9 @@ export async function textOf(file: unknown): Promise<string> {
 }
 
 export async function pageCountOf(file: unknown): Promise<number> {
+  const bytes = toBytes(file, 'PDF File');
   try {
-    const doc = await PDFDocument.load(toBytes(file, 'PDF File'));
+    const doc = await PDFDocument.load(bytes);
     return doc.getPageCount();
   } catch (err) {
     throw refused(`Failed to read PDF: ${err instanceof Error ? err.message : String(err)}`);
