@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process';
+
 import { FakeTransport, stubAuth } from '../../testing/fakes';
 import {
   concat,
@@ -204,5 +206,79 @@ describe('text actions', () => {
   it('exposes twelve actions, all text.* typed', () => {
     expect(textActions).toHaveLength(12);
     for (const action of textActions) expect(action.type.startsWith('text.')).toBe(true);
+  });
+});
+
+describe('text actions that run in a process of their own', () => {
+  const spawn = jest.spyOn(childProcess, 'spawn');
+  beforeEach(() => spawn.mockClear());
+
+  const text = 'a1b2';
+  const long = 'a'.repeat(1_000_000);
+  it.each([
+    [
+      'a pattern in replace',
+      replace,
+      { text, find: '\\d', replacement: '$&$&', useRegex: true },
+      { result: 'a11b22' },
+    ],
+    [
+      'a pattern in find',
+      find,
+      { text, pattern: '\\d', useRegex: true },
+      { found: true, index: 1, match: '1' },
+    ],
+    [
+      'a pattern in find all',
+      findAll,
+      { text, pattern: '\\d', useRegex: true },
+      { matches: ['1', '2'], count: 2 },
+    ],
+    [
+      'a long search',
+      find,
+      { text: long, pattern: `${'a'.repeat(100)}b` },
+      { found: false, index: -1, match: null },
+    ],
+    ['a long split', split, { text: long, delimiter: `${'a'.repeat(100)}b` }, { result: [long] }],
+    [
+      'a replacement that can grow',
+      replace,
+      { text: `${long}b`, find: 'b', replacement: 'c'.repeat(50) },
+      { result: `${long}${'c'.repeat(50)}` },
+    ],
+    ['HTML to text', stripHtml, { html: '<b>x</b> &amp; y' }, { text: 'x & y' }],
+    ['HTML extraction', extractFromHtml, { html: '<title>T</title>' }, { result: 'T' }],
+    ['Markdown', markdownToHtml, { markdown: '*x*' }, { html: '<p><em>x</em></p>' }],
+  ] as const)('%s', async (_label, action, props, expected) => {
+    expect(await action.execute({ auth: noAuth, props })).toEqual(expected);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a short plain search where it is', async () => {
+    await replace.execute({ auth: noAuth, props: { text, find: 'a', replacement: 'x' } });
+    await find.execute({ auth: noAuth, props: { text, pattern: 'B', caseInsensitive: true } });
+    await findAll.execute({ auth: noAuth, props: { text, pattern: '.' } });
+    await split.execute({ auth: noAuth, props: { text, delimiter: '1' } });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('gives a pattern a time limit', async () => {
+    const props = { text: `${'a'.repeat(40)}!`, find: '^(a+)+$', replacement: '', useRegex: true };
+    await expect(replace.execute({ auth: noAuth, props })).rejects.toMatchObject({
+      code: 'invalid_input',
+      retryable: false,
+      message: 'This pattern took too long. Make it simpler, or give it less data.',
+    });
+  });
+
+  it('takes the first match only, unless asked for all', async () => {
+    const props = { html: '<p>1</p><p>2</p>', target: 'paragraphs' };
+    expect(await extractFromHtml.execute({ auth: noAuth, props })).toEqual({ result: '1' });
+    expect(
+      await extractFromHtml.execute({ auth: noAuth, props: { ...props, returnMultiple: true } }),
+    ).toEqual({
+      result: ['1', '2'],
+    });
   });
 });

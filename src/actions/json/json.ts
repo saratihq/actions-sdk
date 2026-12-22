@@ -1,8 +1,9 @@
-import jsonata from 'jsonata';
+import type Jsonata from 'jsonata';
 
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
+import { isolated, JobFailure } from '../../core/isolated';
 import { checkbox, json, longText, number, shortText } from '../../core/props';
 
 /** JSON utilities — no-auth actions; `run_jsonata_query` uses `jsonata` (MIT). */
@@ -97,6 +98,15 @@ export const mergeJson = defineAction({
   },
 });
 
+// Runs isolated, so it uses nothing but its arguments.
+async function evaluateQuery(
+  { library, query, data }: { library: string; query: string; data: unknown },
+  load: NodeJS.Require,
+): Promise<JsonValue> {
+  const jsonata = load(library) as typeof Jsonata;
+  return (await jsonata(query).evaluate(data)) as JsonValue;
+}
+
 export const RUN_JSONATA_TYPE = 'json.run_jsonata_query';
 export interface RunJsonataResult {
   result: JsonValue;
@@ -115,16 +125,15 @@ export const runJsonataQuery = defineAction({
     }),
   },
   run: async ({ props }): Promise<RunJsonataResult> => {
+    const library = require.resolve('jsonata');
+    const input = { library, query: props.query, data: props.data };
     try {
-      const evaluated: unknown = await jsonata(props.query).evaluate(props.data);
-      if (evaluated === undefined) return { result: null };
-      // JSONata returns boxed "sequence" arrays; round-trip through JSON to a plain value.
-      const serialised = JSON.stringify(evaluated);
-      return { result: serialised === undefined ? null : (JSON.parse(serialised) as JsonValue) };
+      return { result: (await isolated({ what: 'query', library }, evaluateQuery, input)) ?? null };
     } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
       throw new ActionError({
         code: 'invalid_input',
-        message: `JSONata query failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `JSONata query failed: ${err.message}`,
         retryable: false,
       });
     }

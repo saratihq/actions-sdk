@@ -1,10 +1,11 @@
-import { parse as parseHtml } from 'node-html-parser';
-import { Converter } from 'showdown';
+import type NodeHtmlParser from 'node-html-parser';
+import type Showdown from 'showdown';
 import TurndownService from 'turndown';
 
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
+import { isolated, JobFailure } from '../../core/isolated';
 import { checkbox, dropdown, json, longText, number, shortText } from '../../core/props';
 
 type MarkdownFlavor = 'github' | 'original' | 'vanilla';
@@ -24,6 +25,33 @@ function build(pattern: string, useRegex: boolean, caseInsensitive: boolean, glo
       retryable: false,
     });
   }
+}
+
+// Text times pattern and replacement: up to here a plain search takes milliseconds and its result stays small.
+const SMALL_SEARCH = 20_000_000;
+
+interface Search {
+  text: string;
+  pattern: RegExp | string;
+  replacement?: string;
+}
+
+// These run isolated too, so they use nothing but their argument.
+const replaceIn = ({ text, pattern, replacement }: Search): string =>
+  text.replace(pattern, replacement ?? '');
+const splitBy = ({ text, pattern }: Search): string[] => text.split(pattern);
+const findIn = ({ text, pattern }: Search): FindResult => {
+  const m = (pattern as RegExp).exec(text);
+  return m ? { found: true, index: m.index, match: m[0] } : { found: false, index: -1, match: null };
+};
+const findAllIn = ({ text, pattern }: Search): string[] => [...(text.match(pattern) ?? [])];
+
+// A pattern a person wrote can take any time, and so can a long plain search.
+async function searchWith<T>(body: (search: Search) => T, search: Search, isPattern: boolean): Promise<T> {
+  const { text, pattern, replacement = '' } = search;
+  const length = typeof pattern === 'string' ? pattern.length : pattern.source.length;
+  if (!isPattern && text.length * (length + replacement.length) <= SMALL_SEARCH) return body(search);
+  return (await isolated({ what: isPattern ? 'pattern' : 'search' }, body, search)) as T;
 }
 
 export const CONCAT_TYPE = 'text.concat';
@@ -68,9 +96,11 @@ export const replace = defineAction({
     useRegex: checkbox({ label: 'Use regular expression', required: false, defaultValue: false }),
     caseInsensitive: checkbox({ label: 'Case insensitive', required: false, defaultValue: false }),
   },
-  run: ({ props }): Promise<ReplaceResult> => {
-    const re = build(props.find, props.useRegex ?? false, props.caseInsensitive ?? false, true);
-    return Promise.resolve({ result: props.text.replace(re, props.replacement ?? '') });
+  run: async ({ props }): Promise<ReplaceResult> => {
+    const isPattern = props.useRegex ?? false;
+    const pattern = build(props.find, isPattern, props.caseInsensitive ?? false, true);
+    const search = { text: props.text, pattern, replacement: props.replacement ?? '' };
+    return { result: await searchWith(replaceIn, search, isPattern) };
   },
 });
 
@@ -87,7 +117,9 @@ export const split = defineAction({
     text: longText({ label: 'Text', required: true }),
     delimiter: shortText({ label: 'Delimiter', required: true, defaultValue: ',' }),
   },
-  run: ({ props }): Promise<SplitResult> => Promise.resolve({ result: props.text.split(props.delimiter) }),
+  run: async ({ props }): Promise<SplitResult> => ({
+    result: await searchWith(splitBy, { text: props.text, pattern: props.delimiter }, false),
+  }),
 });
 
 export const FIND_TYPE = 'text.find';
@@ -108,11 +140,9 @@ export const find = defineAction({
     caseInsensitive: checkbox({ label: 'Case insensitive', required: false, defaultValue: false }),
   },
   run: ({ props }): Promise<FindResult> => {
-    const re = build(props.pattern, props.useRegex ?? false, props.caseInsensitive ?? false, false);
-    const m = re.exec(props.text);
-    return Promise.resolve(
-      m ? { found: true, index: m.index, match: m[0] } : { found: false, index: -1, match: null },
-    );
+    const isPattern = props.useRegex ?? false;
+    const pattern = build(props.pattern, isPattern, props.caseInsensitive ?? false, false);
+    return searchWith(findIn, { text: props.text, pattern }, isPattern);
   },
 });
 
@@ -132,10 +162,11 @@ export const findAll = defineAction({
     useRegex: checkbox({ label: 'Use regular expression', required: false, defaultValue: false }),
     caseInsensitive: checkbox({ label: 'Case insensitive', required: false, defaultValue: false }),
   },
-  run: ({ props }): Promise<FindAllResult> => {
-    const re = build(props.pattern, props.useRegex ?? false, props.caseInsensitive ?? false, true);
-    const matches = props.text.match(re) ?? [];
-    return Promise.resolve({ matches: [...matches], count: matches.length });
+  run: async ({ props }): Promise<FindAllResult> => {
+    const isPattern = props.useRegex ?? false;
+    const pattern = build(props.pattern, isPattern, props.caseInsensitive ?? false, true);
+    const matches = await searchWith(findAllIn, { text: props.text, pattern }, isPattern);
+    return { matches, count: matches.length };
   },
 });
 
@@ -193,22 +224,26 @@ const ENTITIES: Record<string, string> = {
   '&apos;': "'",
   '&nbsp;': ' ',
 };
+// Runs isolated, so it uses nothing but its argument.
+function textOf({ html, entities }: { html: string; entities: Record<string, string> }): string {
+  const withoutTags = html
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<[^>]+>/g, '');
+  const decoded = withoutTags
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&[a-z]+;/gi, (m) => entities[m.toLowerCase()] ?? m);
+  return decoded.replace(/[ \t]+/g, ' ').trim();
+}
 export const stripHtml = defineAction({
   type: STRIP_HTML_TYPE,
   name: 'Remove HTML Tags',
   description: 'Strip HTML tags from the text, leaving the plain text.',
   auth: { type: 'none' },
   props: { html: longText({ label: 'HTML', required: true }) },
-  run: ({ props }): Promise<StripHtmlResult> => {
-    const withoutTags = props.html
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<[^>]+>/g, '');
-    const decoded = withoutTags
-      .replace(/&#(\d+);/g, (_m, code: string) => String.fromCodePoint(Number(code)))
-      .replace(/&[a-z]+;/gi, (m) => ENTITIES[m.toLowerCase()] ?? m);
-    return Promise.resolve({ text: decoded.replace(/[ \t]+/g, ' ').trim() });
-  },
+  run: async ({ props }): Promise<StripHtmlResult> => ({
+    text: (await isolated({ what: 'HTML' }, textOf, { html: props.html, entities: ENTITIES })) ?? '',
+  }),
 });
 
 export const JSON_TO_TABLE_TYPE = 'text.json_to_ascii_table';
@@ -255,6 +290,19 @@ export const MARKDOWN_TO_HTML_TYPE = 'text.markdown_to_html';
 export interface MarkdownToHtmlResult {
   html: string;
 }
+interface MarkdownInput {
+  library: string;
+  options: Showdown.ConverterOptions;
+  flavor: MarkdownFlavor;
+  markdown: string;
+}
+// Runs isolated, so it uses nothing but its arguments.
+function htmlOf({ library, options, flavor, markdown }: MarkdownInput, load: NodeJS.Require): string {
+  const { Converter } = load(library) as typeof Showdown;
+  const converter = new Converter(options);
+  converter.setFlavor(flavor);
+  return converter.makeHtml(markdown);
+}
 export const markdownToHtml = defineAction({
   type: MARKDOWN_TO_HTML_TYPE,
   name: 'Markdown to HTML',
@@ -282,7 +330,7 @@ export const markdownToHtml = defineAction({
       defaultValue: false,
     }),
   },
-  run: ({ props }): Promise<MarkdownToHtmlResult> => {
+  run: async ({ props }): Promise<MarkdownToHtmlResult> => {
     const headerLevelStart = props.headerLevelStart ?? 1;
     if (headerLevelStart < 1 || headerLevelStart > 6) {
       throw new ActionError({
@@ -291,16 +339,22 @@ export const markdownToHtml = defineAction({
         retryable: false,
       });
     }
-    const converter = new Converter({
+    const options = {
       headerLevelStart,
       omitExtraWLInCodeBlocks: true,
       noHeaderId: props.noHeaderId ?? false,
       tables: props.tables ?? true,
       simpleLineBreaks: props.simpleLineBreaks ?? false,
       openLinksInNewWindow: props.openLinksInNewWindow ?? false,
-    });
-    converter.setFlavor(props.flavor ?? 'github');
-    return Promise.resolve({ html: converter.makeHtml(props.markdown) });
+    };
+    const library = require.resolve('showdown');
+    const input = {
+      library,
+      options,
+      flavor: props.flavor ?? 'github',
+      markdown: props.markdown,
+    };
+    return { html: (await isolated({ what: 'Markdown', library }, htmlOf, input)) ?? '' };
   },
 });
 
@@ -332,6 +386,37 @@ const PREDEFINED_SELECTORS: Record<Exclude<ExtractTarget, 'custom'>, string> = {
 export const EXTRACT_FROM_HTML_TYPE = 'text.extract_from_html';
 export interface ExtractFromHtmlResult {
   result: string | string[] | null;
+}
+interface Extraction {
+  library: string;
+  html: string;
+  selector: string;
+  type: ExtractionType;
+  attribute: string;
+  onlyFirst: boolean;
+}
+// Runs isolated, so it uses nothing but its arguments.
+function extractAll(
+  { library, html, selector, type, attribute, onlyFirst }: Extraction,
+  load: NodeJS.Require,
+): string[] {
+  const { parse } = load(library) as typeof NodeHtmlParser;
+  return parse(html)
+    .querySelectorAll(selector)
+    .slice(0, onlyFirst ? 1 : undefined)
+    .map((el) => {
+      switch (type) {
+        case 'innerHtml':
+          return el.innerHTML;
+        case 'outerHtml':
+          return el.outerHTML;
+        case 'attribute':
+          return el.getAttribute(attribute) ?? '';
+        case 'textContent':
+        default:
+          return (el.textContent ?? '').trim();
+      }
+    });
 }
 export const extractFromHtml = defineAction({
   type: EXTRACT_FROM_HTML_TYPE,
@@ -368,7 +453,7 @@ export const extractFromHtml = defineAction({
     attributeName: shortText({ label: 'Attribute Name', required: false }),
     returnMultiple: checkbox({ label: 'Return Multiple Elements', required: false, defaultValue: false }),
   },
-  run: ({ props }): Promise<ExtractFromHtmlResult> => {
+  run: async ({ props }): Promise<ExtractFromHtmlResult> => {
     const target = props.target ?? 'title';
     const extractionType = props.extractionType ?? 'textContent';
     const finalSelector = target === 'custom' ? props.selector : PREDEFINED_SELECTORS[target];
@@ -386,33 +471,26 @@ export const extractFromHtml = defineAction({
         retryable: false,
       });
     }
-    let elements;
+    const library = require.resolve('node-html-parser');
+    const input = {
+      library,
+      html: props.html,
+      selector: finalSelector ?? '',
+      type: extractionType,
+      attribute: props.attributeName ?? '',
+      onlyFirst: !props.returnMultiple,
+    };
+    let found: string[];
     try {
-      elements = parseHtml(props.html).querySelectorAll(finalSelector ?? '');
+      found = (await isolated({ what: 'HTML', library }, extractAll, input)) ?? [];
     } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
       throw new ActionError({
         code: 'invalid_input',
-        message: `Invalid CSS selector "${finalSelector}": ${err instanceof Error ? err.message : String(err)}`,
+        message: `Invalid CSS selector "${finalSelector}": ${err.message}`,
         retryable: false,
       });
     }
-    const returnMultiple = props.returnMultiple ?? false;
-    if (elements.length === 0) return Promise.resolve({ result: returnMultiple ? [] : null });
-    const extract = (el: (typeof elements)[number]): string => {
-      switch (extractionType) {
-        case 'innerHtml':
-          return el.innerHTML;
-        case 'outerHtml':
-          return el.outerHTML;
-        case 'attribute':
-          return el.getAttribute(props.attributeName ?? '') ?? '';
-        case 'textContent':
-        default:
-          return (el.textContent ?? '').trim();
-      }
-    };
-    if (returnMultiple) return Promise.resolve({ result: elements.map(extract) });
-    const first = elements[0];
-    return Promise.resolve({ result: first ? extract(first) : null });
+    return { result: props.returnMultiple ? found : (found[0] ?? null) };
   },
 });
