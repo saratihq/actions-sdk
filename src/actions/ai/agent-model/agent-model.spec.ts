@@ -333,7 +333,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
           {
             name: 'get_weather',
             description: 'Get the current weather for a given location.',
-            parameters: {
+            parametersJsonSchema: {
               type: 'object',
               properties: { location: { type: 'string' } },
               required: ['location'],
@@ -417,8 +417,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     ]);
   });
 
-  it('strips JSON-Schema-only keys so any tool schema serializes to a valid Gemini Schema', async () => {
-    // Gemini's Schema is an OpenAPI subset — `additionalProperties`/`$schema`/`$defs` 400 it.
+  it('sends each tool in JSON Schema, with only the keywords Gemini reads', async () => {
     const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
     const req: AgentModelRequest = {
       provider: 'gemini',
@@ -453,11 +452,15 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
               tags: {
                 type: 'array',
                 additionalItems: false,
-                items: { type: 'string', additionalProperties: false },
+                items: { type: 'string', pattern: '^#' },
               },
+              // An open object, and fields named like keywords.
+              headers: { type: 'object', description: 'Any headers.' },
+              pattern: { type: 'string', default: 'x' },
+              place: { $ref: '#/$defs/examples' },
             },
             required: ['q'],
-            $defs: { foo: { type: 'string' } },
+            $defs: { examples: { type: 'string', examples: ['Rome'] } },
           },
         },
       ],
@@ -468,20 +471,28 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     expect(b.tools).toEqual([
       {
         functionDeclarations: [
-          // Empty-properties object → emitted as a no-parameter function (no `parameters`).
+          // A tool that names no parameter is declared without a schema.
           { name: 'call_workflow', description: 'Run a sub-workflow.' },
           {
             name: 'search',
             description: 'Search.',
-            // additionalProperties/$defs/additionalItems stripped at every depth; structure kept.
-            parameters: {
+            parametersJsonSchema: {
               type: 'object',
+              additionalProperties: false,
               properties: {
                 q: { type: 'string', description: 'query' },
-                filters: { type: 'object', properties: { tag: { type: 'string' } } },
+                filters: {
+                  type: 'object',
+                  additionalProperties: true,
+                  properties: { tag: { type: 'string' } },
+                },
                 tags: { type: 'array', items: { type: 'string' } },
+                headers: { type: 'object', description: 'Any headers.' },
+                pattern: { type: 'string' },
+                place: { $ref: '#/$defs/examples' },
               },
               required: ['q'],
+              $defs: { examples: { type: 'string' } },
             },
           },
         ],

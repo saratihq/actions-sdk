@@ -20,70 +20,67 @@ function synthesizeId(name: string, index: number): string {
   return `${name}_${index}`;
 }
 
-/** Gemini's `Schema` is an OpenAPI-3.0 subset and v1beta 400s on any unknown key — allowlist, never a denylist. */
+/** The JSON Schema keywords Google's API reference says Gemini reads (`responseJsonSchema`); any other is left out. */
 const GEMINI_SCHEMA_KEYS = new Set([
+  '$id',
+  '$defs',
+  '$ref',
+  '$anchor',
   'type',
   'format',
   'title',
   'description',
-  'nullable',
-  'default',
   'enum',
   'items',
+  'prefixItems',
   'minItems',
   'maxItems',
-  'properties',
-  'required',
-  'propertyOrdering',
-  'minProperties',
-  'maxProperties',
   'minimum',
   'maximum',
-  'minLength',
-  'maxLength',
-  'pattern',
-  'example',
   'anyOf',
+  'oneOf',
+  'properties',
+  'additionalProperties',
+  'required',
+  'propertyOrdering',
 ]);
 
-/** Recursively coerce any tool JSON schema into a Gemini-safe `Schema`, keeping only allowlisted keys. */
-function sanitizeGeminiSchema(schema: unknown): JsonValue {
-  if (Array.isArray(schema)) return schema.map(sanitizeGeminiSchema);
+/** The keywords whose value names schemas, so its own keys are names and not keywords. */
+const NAMED_SCHEMAS = new Set(['properties', '$defs']);
+const NESTED_SCHEMAS = new Set(['items', 'prefixItems', 'anyOf', 'oneOf', 'additionalProperties']);
+
+/** A tool's JSON schema with only the keywords Gemini reads, at every depth. */
+function geminiSchema(schema: unknown): JsonValue {
+  if (Array.isArray(schema)) return schema.map(geminiSchema);
   if (schema === null || typeof schema !== 'object') return schema as JsonValue;
-  const out: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-    if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
-    if (key === 'properties' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      const props: Record<string, JsonValue> = {};
-      for (const [name, sub] of Object.entries(value as Record<string, unknown>)) {
-        props[name] = sanitizeGeminiSchema(sub);
-      }
-      out.properties = props;
-    } else if (key === 'items' || key === 'anyOf') {
-      out[key] = sanitizeGeminiSchema(value);
-    } else {
-      out[key] = value as JsonValue;
-    }
-  }
-  return out;
+  const kept = Object.entries(schema).filter(([key]) => GEMINI_SCHEMA_KEYS.has(key));
+  return Object.fromEntries(
+    kept.map(([key, value]: [string, unknown]) => {
+      if (NESTED_SCHEMAS.has(key)) return [key, geminiSchema(value)];
+      if (!NAMED_SCHEMAS.has(key)) return [key, value as JsonValue];
+      const named = Object.entries(asRecord(value) ?? {}).map(([name, sub]) => [name, geminiSchema(sub)]);
+      return [key, Object.fromEntries(named) as JsonValue];
+    }),
+  );
 }
 
-/** True when a sanitized schema declares no parameters — Gemini rejects an empty-properties `parameters`. */
+/** True for a schema that names no parameter: its tool is declared without one. */
 function isNoParamSchema(schema: JsonValue): boolean {
   if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return false;
-  const props = schema.properties;
-  const hasProps =
-    props !== null && typeof props === 'object' && !Array.isArray(props) && Object.keys(props).length > 0;
-  return (schema.type === undefined || schema.type === 'object') && !hasProps;
+  const named = Object.keys(asRecord(schema.properties) ?? {}).length > 0;
+  return (schema.type === undefined || schema.type === 'object') && !named;
 }
 
-/** One bound tool → a Gemini `functionDeclaration`, `parameters` sanitized (omitted when no-param). */
+/**
+ * One bound tool → a Gemini `functionDeclaration`. As `parametersJsonSchema`, for its other field, `parameters`,
+ * refuses the whole request over an object that does not say what it holds.
+ */
 function functionDeclaration(tool: AgentToolSchema): JsonValue {
-  const parameters = sanitizeGeminiSchema(tool.parameters);
+  const schema = geminiSchema(tool.parameters);
   return {
     name: tool.name,
     description: tool.description,
-    ...(isNoParamSchema(parameters) ? {} : { parameters }),
+    ...(isNoParamSchema(schema) ? {} : { parametersJsonSchema: schema }),
   };
 }
 
