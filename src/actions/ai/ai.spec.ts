@@ -170,6 +170,10 @@ describe('claude.generate_text', () => {
   });
 
   it.each([
+    ['claude-fable-5-2', 21_333],
+    ['claude-opus-5-6', 21_333],
+    ['claude-sonnet-5-6', 21_333],
+    ['claude-haiku-5-5', 21_333],
     ['claude-opus-4-8', 1024],
     ['claude-sonnet-5', 21_333],
     ['claude-haiku-4-5-20251001', 1024],
@@ -184,13 +188,27 @@ describe('claude.generate_text', () => {
     });
   });
 
-  it('offers the same three models and leaves Max tokens blank, since its default depends on the model', () => {
+  it('offers the current models beside the older ones, leaves Max tokens blank and says which model takes a Temperature', () => {
     expect(claudeGenerateText.props.model.defaultValue).toBe('claude-opus-4-8');
     expect(claudeGenerateText.props.model.options).toEqual(
-      ['claude-opus-4-8', 'claude-sonnet-5', 'claude-haiku-4-5-20251001'].map((m) => ({
+      [
+        'claude-fable-5-2',
+        'claude-opus-5-6',
+        'claude-sonnet-5-6',
+        'claude-haiku-5-5',
+        'claude-opus-4-8',
+        'claude-sonnet-5',
+        'claude-haiku-4-5-20251001',
+      ].map((m) => ({
         label: m,
         value: m,
       })),
+    );
+    expect(claudeGenerateText.toManifest().props.temperature!.description).toBe(
+      'Sampling temperature, 0 to 1, for claude-haiku-4-5-20251001 only; leave blank for the others, which refuse any value but 1.',
+    );
+    expect(openaiGenerateText.toManifest().props.temperature!.description).toBe(
+      'Sampling temperature; higher is more random.',
     );
     const maxTokens = claudeGenerateText.toManifest().props.maxTokens!;
     expect(maxTokens).not.toHaveProperty('defaultValue');

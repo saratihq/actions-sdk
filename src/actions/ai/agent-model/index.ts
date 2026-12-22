@@ -5,6 +5,7 @@ import { claudeAuth, claudeTimeoutMs } from '../claude';
 import { geminiAuth, geminiTimeoutMs } from '../gemini';
 import { mistralAuth, mistralTimeoutMs } from '../mistral';
 import { openaiAuth, openaiTimeoutMs } from '../openai';
+import { refuseRetiredModel } from '../retired-models';
 import { anthropicAgentAdapter } from './anthropic';
 import { mistralAgentAdapter, openaiAgentAdapter } from './chat-completions';
 import { geminiAgentAdapter } from './gemini';
@@ -40,6 +41,7 @@ export async function callAgentModel(
       retryable: false,
     });
   }
+  refuseRetiredModel(req.provider, req.model);
   const res = await http.post<unknown>(adapter.buildUrl(req), {
     auth,
     ...(adapter.extraHeaders ? { headers: adapter.extraHeaders } : {}),

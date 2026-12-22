@@ -293,7 +293,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
       ],
       usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 45, totalTokenCount: 195 },
     });
-    const out = await invoke(multiTurn('gemini', 'gemini-2.0-flash'));
+    const out = await invoke(multiTurn('gemini', 'gemini-3.6-flash'));
     expect(out.toolCalls).toEqual([
       { id: 'get_weather_0', name: 'get_weather', input: { location: 'Boston' } },
     ]);
@@ -305,7 +305,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
       candidates: [{ content: { role: 'model', parts: [{ text: 'The weather in Boston is sunny.' }] } }],
       usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 10, totalTokenCount: 40 },
     });
-    const out = await invoke(multiTurn('gemini', 'gemini-2.0-flash'));
+    const out = await invoke(multiTurn('gemini', 'gemini-3.6-flash'));
     expect(out.text).toBe('The weather in Boston is sunny.');
     expect(out.toolCalls).toEqual([]);
   });
@@ -316,7 +316,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     });
     // Synthesized `name_index` call id — Gemini sent none, so no `id` rides the wire.
     const req: AgentModelRequest = {
-      ...multiTurn('gemini', 'gemini-2.0-flash'),
+      ...multiTurn('gemini', 'gemini-3.6-flash'),
       messages: [
         { role: 'user', content: 'Weather in SF?' },
         {
@@ -330,7 +330,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     await invoke(req);
     const request = transport.requests[0]!;
     expect(request.url).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
     );
     const b = body(request);
     expect(b.tools).toEqual([
@@ -375,7 +375,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
         },
       ],
     });
-    const parseOut = await invoke(multiTurn('gemini', 'gemini-2.0-flash'));
+    const parseOut = await invoke(multiTurn('gemini', 'gemini-3.6-flash'));
     expect(parseOut.toolCalls).toEqual([
       { id: 'fc_sf', name: 'get_weather', input: { location: 'SF' } },
       { id: 'fc_nyc', name: 'get_weather', input: { location: 'NYC' } },
@@ -385,7 +385,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     const { invoke: invoke2, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
     const req: AgentModelRequest = {
       provider: 'gemini',
-      model: 'gemini-2.0-flash',
+      model: 'gemini-3.6-flash',
       system: 'You are helpful.',
       messages: [
         { role: 'user', content: 'Weather in SF and NYC?' },
@@ -400,7 +400,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
         { role: 'tool', toolCallId: 'fc_sf', content: '15 C' },
         { role: 'tool', toolCallId: 'fc_nyc', content: '9 C' },
       ],
-      tools: multiTurn('gemini', 'gemini-2.0-flash').tools,
+      tools: multiTurn('gemini', 'gemini-3.6-flash').tools,
     };
     await invoke2(req);
     const b = body(transport.requests[0]!);
@@ -428,7 +428,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
     const req: AgentModelRequest = {
       provider: 'gemini',
-      model: 'gemini-2.0-flash',
+      model: 'gemini-3.6-flash',
       system: 'You are helpful.',
       messages: [{ role: 'user', content: 'Do it.' }],
       tools: [
@@ -839,10 +839,10 @@ describe.each([
 
 describe('callAgentModel — gemini tool-call ids are unique within a turn', () => {
   const gemini = (calls: WireCall[]) =>
-    run(geminiTurn(calls)).invoke(multiTurn('gemini', 'gemini-2.0-flash'));
+    run(geminiTurn(calls)).invoke(multiTurn('gemini', 'gemini-3.6-flash'));
   const ok = { candidates: [{ content: { parts: [{ text: 'ok' }] } }] };
   const geminiTrip = (...turns: WireCall[][]) =>
-    roundTrip('gemini', 'gemini-2.0-flash', turns.map(geminiTurn), ok);
+    roundTrip('gemini', 'gemini-3.6-flash', turns.map(geminiTurn), ok);
   const wireIds = (b: Record<string, unknown>): (string | undefined)[][] =>
     (b.contents as { parts: Record<string, { id?: string }>[] }[])
       .slice(1)
@@ -1019,7 +1019,7 @@ describe('callAgentModel — gemini tool-call ids are unique within a turn', () 
   });
 
   const geminiSent = (messages: AgentConversationMessage[]) =>
-    sentBody('gemini', 'gemini-2.0-flash', messages, ok);
+    sentBody('gemini', 'gemini-3.6-flash', messages, ok);
 
   it('answers each call in order, by name and by id, when a turn recorded before unique ids repeats an issued id', async () => {
     const b = await geminiSent(
@@ -1568,7 +1568,7 @@ describe('callAgentModel — a zero-tool request omits `tools` entirely', () => 
 
   it('gemini: no `tools` key (empty functionDeclarations 400s)', async () => {
     const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'hi' }] } }] });
-    await invoke(zeroTool('gemini', 'gemini-2.0-flash'));
+    await invoke(zeroTool('gemini', 'gemini-3.6-flash'));
     expect(body(transport.requests[0]!)).not.toHaveProperty('tools');
   });
 });

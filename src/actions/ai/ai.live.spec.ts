@@ -88,6 +88,7 @@ liveDescribe('ai — live generate_text via direct transport', () => {
     { action: geminiGenerateText, key: geminiKey, model: geminiGenerateText.props.model.defaultValue! },
     { action: geminiGenerateText, key: geminiKey, model: 'gemini-4-carbon' },
     { action: claudeGenerateText, key: anthropicKey, model: 'claude-sonnet-5' },
+    { action: claudeGenerateText, key: anthropicKey, model: 'claude-haiku-5-5' },
   ];
   for (const { action, key, model } of longAnswers) {
     (key ? it : it.skip)(

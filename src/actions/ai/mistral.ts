@@ -20,7 +20,7 @@ export const mistralGenerateText = makeGenerateText({
   description: 'Generate text from a prompt using a Mistral chat model.',
   auth: mistralAuth,
   defaultModel: 'mistral-large-latest',
-  models: ['mistral-large-latest', 'mistral-small-latest', 'open-mistral-nemo'],
+  models: ['mistral-large-latest', 'mistral-small-latest'],
   timeoutMs: mistralTimeoutMs,
   buildUrl: () => 'https://api.mistral.ai/v1/chat/completions',
   buildBody: chatCompletionBody,

@@ -3,6 +3,7 @@ import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
 import { checkbox, dropdown, longText, number } from '../../core/props';
+import { refuseRetiredModel } from './retired-models';
 
 /** The "generate text" family: one prompt-in / text-out action per LLM provider, from a single factory. */
 
@@ -40,6 +41,8 @@ export interface ProviderConfig<TBody extends JsonValue = JsonValue> {
   models: readonly string[];
   /** `Max tokens` for a model when the step leaves it blank; set, the field has no pre-fill, else it pre-fills 1024. */
   defaultMaxTokens?: (model: string) => number;
+  /** What the Temperature field says when only some of this provider's models take one. */
+  temperatureDescription?: string;
   /** Non-secret headers this provider requires on every call (e.g. anthropic-version). */
   extraHeaders?: Record<string, string>;
   /** Per-request timeout of the model call; unset, the HTTP client's default. */
@@ -84,7 +87,7 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
       }),
       temperature: number({
         label: 'Temperature',
-        description: 'Sampling temperature; higher is more random.',
+        description: config.temperatureDescription ?? 'Sampling temperature; higher is more random.',
         required: false,
       }),
       maxTokens: number({ label: 'Max tokens', required: false, ...maxTokensField }),
@@ -96,6 +99,7 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
       }),
     },
     async run({ auth, props, http }): Promise<GenerateTextOutput> {
+      refuseRetiredModel(config.slug, props.model);
       const input: GenerateInput = {
         prompt: props.prompt,
         ...(props.system !== undefined ? { system: props.system } : {}),

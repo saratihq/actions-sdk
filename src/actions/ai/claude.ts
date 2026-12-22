@@ -20,9 +20,13 @@ export const claudeAuth: ApiKeyScheme = {
 /** Per-request timeout of a Claude model call: the 10 minutes Anthropic's SDKs give a non-streaming request. */
 export const claudeTimeoutMs = 600_000;
 
-// Above 21,333 Anthropic's SDKs require streaming; of these models only claude-sonnet-5 thinks by default.
+// Above 21,333 Anthropic's SDKs require streaming; the models at 1024 are the ones that do not think by default.
 const NON_STREAMING_CAP = 21_333;
 const MODEL_MAX_TOKENS: Readonly<Record<string, number>> = {
+  'claude-fable-5-2': NON_STREAMING_CAP,
+  'claude-opus-5-6': NON_STREAMING_CAP,
+  'claude-sonnet-5-6': NON_STREAMING_CAP,
+  'claude-haiku-5-5': NON_STREAMING_CAP,
   'claude-opus-4-8': 1024,
   'claude-sonnet-5': NON_STREAMING_CAP,
   'claude-haiku-4-5-20251001': 1024,
@@ -67,6 +71,8 @@ export const claudeGenerateText = makeGenerateText({
   defaultModel: 'claude-opus-4-8',
   models: Object.keys(MODEL_MAX_TOKENS),
   defaultMaxTokens: (model) => MODEL_MAX_TOKENS[model] ?? NON_STREAMING_CAP,
+  temperatureDescription:
+    'Sampling temperature, 0 to 1, for claude-haiku-4-5-20251001 only; leave blank for the others, which refuse any value but 1.',
   extraHeaders: { 'anthropic-version': '2023-06-01' },
   timeoutMs: claudeTimeoutMs,
   buildUrl: () => 'https://api.anthropic.com/v1/messages',
