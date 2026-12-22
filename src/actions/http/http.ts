@@ -1,4 +1,5 @@
 import { defineAction } from '../../core/action';
+import { ActionError } from '../../core/errors';
 import { readQuery } from '../../core/http/query';
 import { invalidUrl } from '../../core/http/ssrf';
 import type { HttpMethod, JsonValue, QueryValue } from '../../core/http/types';
