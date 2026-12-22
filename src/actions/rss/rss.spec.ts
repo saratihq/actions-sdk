@@ -74,6 +74,34 @@ describe('rss feed parser', () => {
   });
 });
 
+describe('a badly formed feed', () => {
+  it('gives the items that can be read', () => {
+    expect(
+      parseFeed('<item><title>never closed <entry><title>a</title><link>b</link></entry><item><title>c'),
+    ).toMatchObject([{ title: 'a', link: 'b' }]);
+    expect(parseFeed('<item><link rel="x"><link href="d"/><guid>e</item>')).toMatchObject([
+      { link: 'd', id: 'd', title: '' },
+    ]);
+  });
+
+  it.each([
+    ['<item>', ''],
+    ['<item ', ''],
+    ['<item><title>', ''],
+    ['<entry><link ', '</entry>'],
+    ['<link href="', '</item>'],
+    ['<title', '</item>'],
+    ['</title', '</item>'],
+    ['<![CDATA[]]>', '</item>'],
+    ['&#1', '</title></item>'],
+    ['<author><name>', '</item>'],
+  ])('takes no longer than its length asks for: %s', (part, end) => {
+    const started = Date.now();
+    parseFeed(`<item>${part.repeat(1_000_000 / part.length)}${end}`);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe('rss.new_item polling trigger', () => {
   const feedResponse = (xml: string): NormalizedResponse => ({
     status: 200,

@@ -1,6 +1,7 @@
 import type { ApiKeyScheme, AuthHandle } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
 import type { NextPageFn } from '../../core/http/pagination';
+import { readQuery, setParam } from '../../core/http/query';
 import { dropdown, type DropdownOption, type DropdownSchema } from '../../core/props';
 
 /** Shared ClickUp (API v2) building blocks: the team→space→folder→list hierarchy and priority scale. */
@@ -120,8 +121,8 @@ export function clickupPageCursor(): NextPageFn {
     const body = response.data as { last_page?: boolean };
     if (body.last_page !== false) return null;
     const url = new URL(currentUrl);
-    const page = Number(url.searchParams.get('page') ?? '0');
-    url.searchParams.set('page', String(page + 1));
+    const page = Number(readQuery(url.search).get('page') ?? '0');
+    setParam(url, 'page', String(page + 1));
     return url.toString();
   };
 }

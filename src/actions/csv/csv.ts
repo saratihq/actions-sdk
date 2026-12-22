@@ -1,9 +1,11 @@
-import { Workbook } from 'exceljs';
-
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
+import { isolated } from '../../core/isolated';
+import { answerLimitBytes, assertFits, tooLarge } from '../../core/limits';
 import { checkbox, dropdown, file, json, longText, shortText } from '../../core/props';
+import { encodeCell } from './cell';
+import type * as Work from './excel.work';
 
 /**
  * CSV utilities — no-auth actions: a dependency-free RFC-4180 parser/serialiser plus `exceljs`.
@@ -13,11 +15,13 @@ import { checkbox, dropdown, file, json, longText, shortText } from '../../core/
 /** Parse CSV text into a matrix of string cells (RFC-4180 quoting rules). */
 function parseCsv(input: string, delimiter: string): string[][] {
   const d = delimiter.length > 0 ? delimiter.charAt(0) : ',';
+  const most = answerLimitBytes();
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
   let i = 0;
+  let separators = 0;
   while (i < input.length) {
     const c = input.charAt(i);
     if (inQuotes) {
@@ -34,6 +38,11 @@ function parseCsv(input: string, delimiter: string): string[][] {
       field += c;
       i += 1;
       continue;
+    }
+    // In JSON each cell takes two quotes and a comma, before what it holds.
+    if (c === d || c === '\n') {
+      separators += 1;
+      if (separators * 3 > most) throw tooLarge('CSV', most);
     }
     if (c === '"') {
       inQuotes = true;
@@ -63,14 +72,6 @@ function parseCsv(input: string, delimiter: string): string[][] {
   return rows;
 }
 
-/** Quote a cell if it contains the delimiter, a quote, or a newline. */
-function encodeCell(value: string, delimiter: string): string {
-  if (value.includes('"') || value.includes(delimiter) || value.includes('\n') || value.includes('\r')) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
-}
-
 function stringifyCell(value: JsonValue | undefined): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') return JSON.stringify(value);
@@ -97,6 +98,8 @@ export const convertCsvToJson = defineAction({
     if (props.hasHeader ?? true) {
       const [header, ...body] = matrix;
       const keys = header ?? [];
+      // Every row names every column, also the ones it leaves out: "":"", is the least that takes.
+      assertFits('CSV', body.length * keys.reduce((total, key) => total + key.length + 6, 0));
       const result = body.map((cells) => {
         const obj: { [k: string]: JsonValue } = {};
         keys.forEach((key, idx) => {
@@ -135,10 +138,8 @@ export const convertJsonToCsv = defineAction({
     const rows = props.data.filter(
       (r): r is { [k: string]: JsonValue } => typeof r === 'object' && r !== null && !Array.isArray(r),
     );
-    const columns: string[] = [];
-    for (const row of rows) {
-      for (const key of Object.keys(row)) if (!columns.includes(key)) columns.push(key);
-    }
+    const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+    assertFits('list', rows.length * columns.length);
     const d = props.delimiter && props.delimiter.length > 0 ? props.delimiter.charAt(0) : ',';
     const lines: string[] = [];
     if (props.includeHeader ?? true) lines.push(columns.map((c) => encodeCell(c, d)).join(d));
@@ -149,12 +150,10 @@ export const convertJsonToCsv = defineAction({
   },
 });
 
+const excel = isolated<typeof Work>(require.resolve('./excel.work'), 'file');
+
 export const EXCEL_TO_CSV_TYPE = 'csv.convert_excel_to_csv';
-export interface ExcelToCsvResult {
-  csv: string;
-  sheet_name: string;
-  available_sheets: string[];
-}
+export type ExcelToCsvResult = Work.SheetCsv;
 export const convertExcelToCsv = defineAction({
   type: EXCEL_TO_CSV_TYPE,
   name: 'Convert Excel to CSV',
@@ -191,38 +190,10 @@ export const convertExcelToCsv = defineAction({
         retryable: false,
       });
     }
-    const workbook = new Workbook();
-    try {
-      // exceljs augments the global Buffer type; cast to its exact param type to bridge it.
-      await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
-    } catch (err) {
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `Failed to read the workbook: ${err instanceof Error ? err.message : String(err)}`,
-        retryable: false,
-      });
-    }
-    const availableSheets = workbook.worksheets.map((ws) => ws.name);
-    const wanted = props.sheetName?.trim();
-    const worksheet = wanted && wanted.length > 0 ? workbook.getWorksheet(wanted) : workbook.worksheets[0];
-    if (!worksheet) {
-      throw new ActionError({
-        code: 'invalid_input',
-        message:
-          wanted && wanted.length > 0
-            ? `Sheet "${wanted}" not found. Available sheets: ${availableSheets.join(', ')}`
-            : 'The workbook contains no sheets.',
-        retryable: false,
-      });
-    }
-    const d = props.delimiter && props.delimiter.length > 0 ? props.delimiter : ',';
-    const columnCount = worksheet.columnCount;
-    const lines: string[] = [];
-    worksheet.eachRow({ includeEmpty: true }, (row) => {
-      const cells: string[] = [];
-      for (let c = 1; c <= columnCount; c++) cells.push(encodeCell(row.getCell(c).text ?? '', d));
-      lines.push(cells.join(d));
+    return excel('csvOf', 'workbook', {
+      bytes,
+      sheetName: props.sheetName?.trim() ?? '',
+      delimiter: props.delimiter && props.delimiter.length > 0 ? props.delimiter : ',',
     });
-    return { csv: lines.join('\n'), sheet_name: worksheet.name, available_sheets: availableSheets };
   },
 });

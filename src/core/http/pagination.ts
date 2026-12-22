@@ -1,6 +1,7 @@
 import type { AuthHandle } from '../auth';
 import { ActionError } from '../errors';
 import { HttpClient, type HttpResponse } from './client';
+import { readQuery } from './query';
 import { appendQuery, type QueryValue } from './types';
 
 /** Given the page just fetched and its URL, return the next page's absolute URL, or null to stop. */
@@ -88,7 +89,7 @@ function readPath(data: unknown, path: string[]): unknown {
 function setQueryParam(url: string, key: string, value: string): string {
   const questionIndex = url.indexOf('?');
   const base = questionIndex === -1 ? url : url.slice(0, questionIndex);
-  const params = new URLSearchParams(questionIndex === -1 ? '' : url.slice(questionIndex + 1));
+  const params = readQuery(questionIndex === -1 ? '' : url.slice(questionIndex + 1));
   params.set(key, value);
   const search = params.toString();
   return search ? `${base}?${search}` : base;
