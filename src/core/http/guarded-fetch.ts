@@ -4,7 +4,8 @@ import { fetch, type Response } from 'undici';
 
 import { ActionError, transportFailure } from '../errors';
 import { egressDispatcher } from './egress';
-import { allowedHosts, preflightTarget, ssrfRefusal, targetHost, withoutUserinfo } from './ssrf';
+import { readQuery } from './query';
+import { allowedHosts, invalidUrl, preflightTarget, ssrfRefusal, targetHost } from './ssrf';
 import type { FetchLike } from './types';
 
 type FetchInit = NonNullable<Parameters<FetchLike>[1]>;
@@ -28,10 +29,21 @@ const BAD_PORTS = new Set([
 ]);
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const FRAMING_HEADERS = new Set(['content-length']);
+const LF = 10;
+const CR = 13;
+const TRIMMED = new Set([9, LF, CR, 32]);
 // fetch trims leading and trailing whitespace, then refuses a line break, a NUL or a character beyond Latin-1, and its error repeats the value.
 function unsendableValue(value: unknown): boolean {
-  const text = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
-  return /[\r\n]/.test(text) || text.includes('\0') || [...text].some((ch) => ch.charCodeAt(0) > 0xff);
+  const text = String(value);
+  let start = 0;
+  let end = text.length;
+  while (start < end && TRIMMED.has(text.charCodeAt(start))) start += 1;
+  while (end > start && TRIMMED.has(text.charCodeAt(end - 1))) end -= 1;
+  for (let at = start; at < end; at += 1) {
+    const code = text.charCodeAt(at);
+    if (code === 0 || code === LF || code === CR || code > 0xff) return true;
+  }
+  return false;
 }
 
 function withoutHeaders(
@@ -42,7 +54,11 @@ function withoutHeaders(
 }
 
 function withoutParams(url: URL, names: readonly string[]): void {
-  for (const name of names) if (url.searchParams.has(name)) url.searchParams.delete(name);
+  if (names.length === 0) return;
+  const dropped = new Set(names);
+  const params = [...readQuery(url.search)];
+  const kept = params.filter(([name]) => !dropped.has(name));
+  if (kept.length < params.length) url.search = new URLSearchParams(kept).toString();
 }
 
 function unsendable(origin: string, reason: string): ActionError {
@@ -111,11 +127,7 @@ function requestUrl(input: string | URL): URL {
   try {
     url = new URL(String(input));
   } catch {
-    throw new ActionError({
-      code: 'invalid_input',
-      message: `invalid URL: "${withoutUserinfo(String(input))}"`,
-      retryable: false,
-    });
+    throw invalidUrl(String(input));
   }
   if (url.username || url.password) {
     throw new ActionError({

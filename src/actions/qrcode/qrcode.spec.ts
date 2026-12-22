@@ -43,4 +43,12 @@ describe('qrcode actions', () => {
     expect(qrcodeActions).toHaveLength(1);
     for (const action of qrcodeActions) expect(action.type.startsWith('qrcode.')).toBe(true);
   });
+
+  it('has a widest margin', async () => {
+    const wide = await textToQrcode.execute({ auth: noAuth, props: { text: 'a', margin: 100 } });
+    expect(wide.size).toBeGreaterThan(0);
+    await expect(
+      textToQrcode.execute({ auth: noAuth, props: { text: 'a', margin: 101 } }),
+    ).rejects.toMatchObject({ code: 'invalid_input', message: 'The margin can be at most 100 modules.' });
+  });
 });

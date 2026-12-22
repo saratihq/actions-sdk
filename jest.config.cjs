@@ -12,6 +12,8 @@ module.exports = {
     '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
   },
   testEnvironment: 'node',
+  globalSetup: '<rootDir>/../test/build.cjs',
+  resolver: '<rootDir>/../test/resolver.cjs',
   // Live smoke tests reach real APIs; give them room beyond the 5s default.
   testTimeout: 30000,
 };
