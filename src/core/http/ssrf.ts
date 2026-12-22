@@ -191,7 +191,19 @@ export async function publicAddresses(host: string): Promise<string[]> {
 
 /** `text` with everything from '//' to the last '@' cut out, so no password is echoed whatever it contains. */
 export function withoutUserinfo(text: string): string {
-  return text.replace(/\/\/.*@/s, '//');
+  const start = text.indexOf('//') + 2;
+  const end = text.lastIndexOf('@');
+  return start >= 2 && end >= start ? text.slice(0, start) + text.slice(end + 1) : text;
+}
+
+const LONGEST_SHOWN = 200;
+
+/** The refusal of a text that is no URL, which it names without its password and only as far as a person reads. */
+export function invalidUrl(text: string): ActionError {
+  const url = withoutUserinfo(text);
+  const shown =
+    url.length > LONGEST_SHOWN ? `${url.slice(0, LONGEST_SHOWN).replace(/[\uD800-\uDBFF]$/, '')}…` : url;
+  return new ActionError({ code: 'invalid_input', message: `invalid URL: "${shown}"`, retryable: false });
 }
 
 /** Ahead-of-time check that `rawUrl` is http(s) and EVERY address its host resolves to is public; an unresolvable host fails closed. */
@@ -200,11 +212,7 @@ export async function assertPublicUrl(rawUrl: string, opts: { allowedHosts?: str
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new ActionError({
-      code: 'invalid_input',
-      message: `invalid URL: "${withoutUserinfo(rawUrl)}"`,
-      retryable: false,
-    });
+    throw invalidUrl(rawUrl);
   }
   const host = preflightTarget(url, opts.allowedHosts ?? []);
   if (host !== null) await publicAddresses(host);

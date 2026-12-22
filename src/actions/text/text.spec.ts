@@ -281,4 +281,52 @@ describe('text actions that run in a process of their own', () => {
       result: ['1', '2'],
     });
   });
+
+  it.each([
+    [
+      'replaces with what stands around the match',
+      replace,
+      { text: 'abc', find: 'b', replacement: "[$`$'$&$$]" },
+      { result: 'a[acb$]c' },
+    ],
+    [
+      'replaces in a long text',
+      replace,
+      { text: 'ab'.repeat(1_000_000), find: 'B', replacement: '', caseInsensitive: true },
+      { result: 'a'.repeat(1_000_000) },
+    ],
+    [
+      'finds the end of a long text',
+      find,
+      { text: `${'a'.repeat(2_000_000)}.`, pattern: '.' },
+      { found: true, index: 2_000_000, match: '.' },
+    ],
+  ] as const)('%s in a process of its own', async (_label, action, props, expected) => {
+    const spawn = jest.spyOn(childProcess, 'spawn');
+    expect(await action.execute({ auth: noAuth, props: props })).toEqual(expected);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    spawn.mockRestore();
+  });
+
+  it.each([
+    ['a long separator', concat, { texts: new Array<string>(3_000).fill(''), separator: 's'.repeat(3_000) }],
+    [
+      'one wide cell',
+      jsonToAsciiTable,
+      { data: [{ a: 'x'.repeat(10_000) }, ...new Array<object>(1_000).fill({})] },
+    ],
+    [
+      'a column of its own for each row',
+      jsonToAsciiTable,
+      { data: Array.from({ length: 20_000 }, (_, i) => ({ [i]: 1 })) },
+    ],
+  ] as const)('refuses a list that grows over what a step may return: %s', async (_label, action, props) => {
+    const started = Date.now();
+    await expect(action.execute({ auth: noAuth, props: props })).rejects.toMatchObject({
+      code: 'invalid_input',
+      retryable: false,
+      message: 'This list gives more than 4 MB. Make it return less, or give it less data.',
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });

@@ -110,6 +110,13 @@ export interface FetchLikeResponse {
   text(): Promise<string>;
   /** Raw response bytes — used when the request asked for `responseType: 'binary'`. */
   arrayBuffer(): Promise<ArrayBuffer>;
+  /** The decompressed body as it arrives; absent from a fetch that only hands it over whole. */
+  body?: { getReader(): BodyReader } | null;
+}
+
+interface BodyReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): Promise<void>;
 }
 
 /** Resolve the runtime fetch, or throw a clear error if the host has none. */

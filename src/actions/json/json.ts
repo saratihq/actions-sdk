@@ -1,10 +1,10 @@
-import type Jsonata from 'jsonata';
-
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
-import { isolated, JobFailure } from '../../core/isolated';
+import { isolated } from '../../core/isolated';
+import { assertFits } from '../../core/limits';
 import { checkbox, json, longText, number, shortText } from '../../core/props';
+import type * as Work from './jsonata.work';
 
 /** JSON utilities — no-auth actions; `run_jsonata_query` uses `jsonata` (MIT). */
 
@@ -28,6 +28,21 @@ function deepMerge(
   return out;
 }
 
+/** The spaces and line breaks pretty-printing adds, which grow with the depth and not with the data. */
+function indentation(data: JsonValue, indent: number): number {
+  let added = 0;
+  const open: { value: JsonValue; depth: number }[] = [{ value: data, depth: 1 }];
+  for (let next = open.pop(); next; next = open.pop()) {
+    if (typeof next.value !== 'object' || next.value === null) continue;
+    const depth = next.depth + 1;
+    for (const value of Object.values(next.value)) {
+      added += next.depth * indent + 1;
+      open.push({ value, depth });
+    }
+  }
+  return added;
+}
+
 export const JSON_TO_TEXT_TYPE = 'json.convert_json_to_text';
 export interface JsonToTextResult {
   result: string;
@@ -44,6 +59,7 @@ export const convertJsonToText = defineAction({
   },
   run: ({ props }): Promise<JsonToTextResult> => {
     const space = props.pretty ? (props.indent ?? 2) : undefined;
+    if (space) assertFits('JSON', indentation(props.data, Math.min(space, 10)));
     return Promise.resolve({ result: JSON.stringify(props.data, null, space) });
   },
 });
@@ -98,14 +114,7 @@ export const mergeJson = defineAction({
   },
 });
 
-// Runs isolated, so it uses nothing but its arguments.
-async function evaluateQuery(
-  { library, query, data }: { library: string; query: string; data: unknown },
-  load: NodeJS.Require,
-): Promise<JsonValue> {
-  const jsonata = load(library) as typeof Jsonata;
-  return (await jsonata(query).evaluate(data)) as JsonValue;
-}
+const jsonata = isolated<typeof Work>(require.resolve('./jsonata.work'));
 
 export const RUN_JSONATA_TYPE = 'json.run_jsonata_query';
 export interface RunJsonataResult {
@@ -124,18 +133,6 @@ export const runJsonataQuery = defineAction({
       required: true,
     }),
   },
-  run: async ({ props }): Promise<RunJsonataResult> => {
-    const library = require.resolve('jsonata');
-    const input = { library, query: props.query, data: props.data };
-    try {
-      return { result: (await isolated({ what: 'query', library }, evaluateQuery, input)) ?? null };
-    } catch (err) {
-      if (!(err instanceof JobFailure)) throw err;
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `JSONata query failed: ${err.message}`,
-        retryable: false,
-      });
-    }
-  },
+  run: ({ props }): Promise<RunJsonataResult> =>
+    jsonata('evaluate', 'query', { query: props.query, data: props.data }),
 });

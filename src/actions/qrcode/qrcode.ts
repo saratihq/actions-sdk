@@ -1,12 +1,18 @@
-import { toBuffer } from 'qrcode';
-
 import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
+import { isolated } from '../../core/isolated';
+import { refused } from '../../core/limits';
 import { dropdown, type FileInput, longText, number } from '../../core/props';
+import type * as Work from './qrcode.work';
 
 /** QR Code utility — a no-auth action backed by `qrcode` (MIT). */
 
 type ErrorCorrectionLevel = 'L' | 'M' | 'Q' | 'H';
+
+const qrcode = isolated<typeof Work>(require.resolve('./qrcode.work'));
+
+/** The picture grows with the square of it; a reader needs 4. */
+const WIDEST_MARGIN = 100;
 
 export const TEXT_TO_QRCODE_TYPE = 'qrcode.text_to_qrcode';
 export interface QrCodeResult {
@@ -44,9 +50,12 @@ export const textToQrcode = defineAction({
         retryable: false,
       });
     }
-    const data = await toBuffer(props.text, {
+    const margin = props.margin ?? 4;
+    if (margin > WIDEST_MARGIN) throw refused(`The margin can be at most ${WIDEST_MARGIN} modules.`);
+    const data = await qrcode('pngOf', 'content', {
+      text: props.text,
       errorCorrectionLevel: props.errorCorrectionLevel ?? 'M',
-      margin: props.margin ?? 4,
+      margin,
     });
     const name = 'qr-code.png';
     return {

@@ -134,6 +134,21 @@ describe('SSRF guard — assertPublicUrl', () => {
     });
   });
 
+  it('shows only the start of a long text that is no URL, and at once', async () => {
+    const text = '/'.repeat(2_000_000);
+    const started = Date.now();
+    await expect(guardUserUrl(text)).rejects.toMatchObject({
+      message: `invalid URL: "${'/'.repeat(200)}…"`,
+    });
+    await expect(guardUserUrl(`x${'😀'.repeat(200)}`)).rejects.toMatchObject({
+      message: `invalid URL: "x${'😀'.repeat(99)}…"`,
+    });
+    await expect(guardUserUrl(`//${'a'.repeat(300)}:secret@${'b'.repeat(300)}`)).rejects.toMatchObject({
+      message: `invalid URL: "//${'b'.repeat(198)}…"`,
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it('rejects an unparseable URL', async () => {
     await expect(assertPublicUrl('not a url')).rejects.toMatchObject({ code: 'invalid_input' });
   });

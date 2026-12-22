@@ -1,4 +1,5 @@
 import { FakeTransport, stubAuth } from '../../testing/fakes';
+import type { JsonValue } from '../../core/http/types';
 import { convertJsonToText, convertTextToJson, jsonActions, mergeJson, runJsonataQuery } from './index';
 
 const noAuth = stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: {} })));
@@ -112,5 +113,18 @@ describe('json actions', () => {
         message: 'This query took too long. Make it simpler, or give it less data.',
       },
     );
+  });
+
+  it('refuses to indent more than a step may return', async () => {
+    let data: JsonValue = new Array<number>(1_000).fill(1);
+    for (let depth = 0; depth < 1_000; depth += 1) data = [data];
+    const text = await convertJsonToText.execute({ auth: noAuth, props: { data, pretty: true, indent: 2 } });
+    expect(text.result.length).toBeGreaterThan(2_000_000);
+    await expect(
+      convertJsonToText.execute({ auth: noAuth, props: { data, pretty: true, indent: 4 } }),
+    ).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'This JSON gives more than 4 MB. Make it return less, or give it less data.',
+    });
   });
 });

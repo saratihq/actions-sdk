@@ -4,7 +4,7 @@ import { fetch, type Response } from 'undici';
 
 import { ActionError, transportFailure } from '../errors';
 import { egressDispatcher } from './egress';
-import { allowedHosts, preflightTarget, ssrfRefusal, targetHost, withoutUserinfo } from './ssrf';
+import { allowedHosts, invalidUrl, preflightTarget, ssrfRefusal, targetHost } from './ssrf';
 import type { FetchLike } from './types';
 
 type FetchInit = NonNullable<Parameters<FetchLike>[1]>;
@@ -111,11 +111,7 @@ function requestUrl(input: string | URL): URL {
   try {
     url = new URL(String(input));
   } catch {
-    throw new ActionError({
-      code: 'invalid_input',
-      message: `invalid URL: "${withoutUserinfo(String(input))}"`,
-      retryable: false,
-    });
+    throw invalidUrl(String(input));
   }
   if (url.username || url.password) {
     throw new ActionError({

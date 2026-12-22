@@ -90,4 +90,13 @@ describe('crypto actions', () => {
     expect(cryptoActions).toHaveLength(6);
     for (const action of cryptoActions) expect(action.type.startsWith('crypto.')).toBe(true);
   });
+
+  it('has a longest password', async () => {
+    const { password } = await generatePassword.execute({ auth: noAuth, props: { length: 4_096 } });
+    expect(password).toHaveLength(4_096);
+    await expect(generatePassword.execute({ auth: noAuth, props: { length: 4_097 } })).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'length can be at most 4096',
+    });
+  });
 });
