@@ -1,5 +1,6 @@
 import { defineAction } from '../../core/action';
-import { ActionError } from '../../core/errors';
+import { readQuery } from '../../core/http/query';
+import { invalidUrl } from '../../core/http/ssrf';
 import type { HttpMethod, JsonValue, QueryValue } from '../../core/http/types';
 import { checkbox, dropdown, json, number, shortText } from '../../core/props';
 
@@ -133,14 +134,10 @@ export const parseUrl = defineAction({
     try {
       parsed = new URL(props.url);
     } catch {
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `invalid URL: "${props.url}"`,
-        retryable: false,
-      });
+      throw invalidUrl(props.url);
     }
     const query: Record<string, string> = {};
-    for (const [k, v] of parsed.searchParams) query[k] = v;
+    for (const [k, v] of readQuery(parsed.search)) query[k] = v;
     return Promise.resolve({
       protocol: parsed.protocol,
       host: parsed.host,

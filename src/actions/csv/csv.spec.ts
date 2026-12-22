@@ -130,4 +130,36 @@ describe('csv actions', () => {
     expect(csvActions).toHaveLength(3);
     for (const action of csvActions) expect(action.type.startsWith('csv.')).toBe(true);
   });
+
+  it.each([
+    [
+      'many rows with many columns',
+      convertCsvToJson,
+      { csv: `${'column,'.repeat(1_000)}\n${'1\n'.repeat(1_000)}` },
+      'CSV',
+    ],
+    ['many empty cells', convertCsvToJson, { csv: ','.repeat(1_500_000), hasHeader: false }, 'CSV'],
+    [
+      'a column of its own for each row',
+      convertJsonToCsv,
+      { data: Array.from({ length: 5_000 }, (_, i) => ({ [i]: 1 })) },
+      'list',
+    ],
+  ] as const)('refuses what grows over what a step may return: %s', async (_label, action, props, what) => {
+    await expect(action.execute({ auth: noAuth, props: props })).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: `This ${what} gives more than 4 MB. Make it return less, or give it less data.`,
+    });
+  });
+
+  it('refuses a workbook with one cell far from the rest', async () => {
+    const workbook = new Workbook();
+    workbook.addWorksheet('Far').getCell('ZZ20000').value = 1;
+    const data = Buffer.from(await workbook.xlsx.writeBuffer());
+    await expect(
+      convertExcelToCsv.execute({ auth: noAuth, props: { file: { filename: 'far.xlsx', data } } }),
+    ).rejects.toMatchObject({
+      message: 'This workbook gives more than 4 MB. Make it return less, or give it less data.',
+    });
+  });
 });

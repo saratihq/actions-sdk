@@ -33,15 +33,15 @@ export const createIssue = defineAction({
 
 ## Props
 
-| Prop | Value |
-|---|---|
-| `shortText`, `longText` | `string` |
-| `number` | `number` |
-| `checkbox` | `boolean` |
+| Prop                      | Value                                                                 |
+| ------------------------- | --------------------------------------------------------------------- |
+| `shortText`, `longText`   | `string`                                                              |
+| `number`                  | `number`                                                              |
+| `checkbox`                | `boolean`                                                             |
 | `dropdown`, `multiSelect` | `string` / `string[]` — static `choices` or an async `options` loader |
-| `json` | parsed JSON |
-| `file` | a file handle |
-| `dateTime` | ISO 8601 string |
+| `json`                    | parsed JSON                                                           |
+| `file`                    | a file handle                                                         |
+| `dateTime`                | ISO 8601 string                                                       |
 
 A blank string for a `number`, `checkbox` or `dateTime` means "not set": the field takes its `defaultValue`,
 or is reported as missing when it is required. Every other kind receives a blank as it is.
@@ -179,9 +179,55 @@ message `[redacted]` when not even that can be read; text a transport's `redact`
 `[redacted]`. A host transport that attaches a secret of its own implements `Transport.redact(text)` to
 have it scrubbed too.
 
+## Libraries and patterns
+
+A library that works on a person's data, and a pattern or query a person wrote, can take any time and
+any memory. Both go into a module of their own, `<name>.work.ts`, and the step calls its functions
+through `isolated` (`src/core/isolated.ts`):
+
+```ts
+import { isolated } from '../../core/isolated';
+import type * as Work from './xml.work'; // a type only: the step itself never loads the library
+
+const xml = isolated<typeof Work>(require.resolve('./xml.work'));
+
+const result = await xml('jsonOf', 'XML', { xml: props.xml, ignoreAttributes: false });
+```
+
+Each call gets a process of its own that can read the installed packages and nothing else. The second
+argument is what the messages call the person's input: "This XML took too long."
+
+|                 | Text and data | Files (`isolated(path, 'file')`) |
+| --------------- | ------------- | -------------------------------- |
+| Time to compute | 5 seconds     | 60 seconds                       |
+| At once         | 2             | 1                                |
+| Wait for a turn | 60 seconds    | 120 seconds                      |
+
+Every process may take 512 MB, and all of them together 640 MB. Input is copied, so it holds data and
+no functions. A result travels as JSON, or as raw bytes when it is a `Uint8Array`.
+
+`src/actions/work-modules.spec.ts` fails when another module loads a library or builds a pattern.
+
+A step's own code goes over a person's data in one pass. Read an address's parameters with `readQuery`
+(`src/core/http/query.ts`), not with `url.searchParams`, and call `normalize()` on one character at a
+time, not on a whole text. The same test checks both.
+
+## Limits
+
+A step that needs no library runs in the service itself, so its work grows with its input and no
+faster. Where its result can grow faster, as a table does with its widest cell, work out the size
+first and refuse it with `assertFits` (`src/core/limits.ts`).
+
+|                                 | Most                                                            |
+| ------------------------------- | --------------------------------------------------------------- |
+| Text or data a step works out   | `STEP_OUTPUT_MAX_BYTES`, 4 MB unless set; 16 MB where it is `0` |
+| Text or data in one response    | four times that, 16 MB unless set; no limit where it is `0`     |
+| A file read, made or downloaded | 25 MB                                                           |
+
 ## Testing
 
-Put unit tests in `<action>.spec.ts` (must run offline — stub the transport). Put real network
+Put unit tests in `<action>.spec.ts` (must run offline — stub the transport). `pnpm test` builds the
+package first, because work modules run from `dist`. Put real network
 checks in `<action>.live.spec.ts`; they self-skip unless `ORCHESTR_LIVE=1`.
 
 ```sh
