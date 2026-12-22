@@ -333,7 +333,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
           {
             name: 'get_weather',
             description: 'Get the current weather for a given location.',
-            parameters: {
+            parametersJsonSchema: {
               type: 'object',
               properties: { location: { type: 'string' } },
               required: ['location'],
@@ -417,8 +417,7 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     ]);
   });
 
-  it('strips JSON-Schema-only keys so any tool schema serializes to a valid Gemini Schema', async () => {
-    // Gemini's Schema is an OpenAPI subset — `additionalProperties`/`$schema`/`$defs` 400 it.
+  it('sends each tool in JSON Schema, with only the keywords Gemini reads', async () => {
     const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
     const req: AgentModelRequest = {
       provider: 'gemini',
@@ -453,11 +452,15 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
               tags: {
                 type: 'array',
                 additionalItems: false,
-                items: { type: 'string', additionalProperties: false },
+                items: { type: 'string', pattern: '^#' },
               },
+              // An open object, and fields named like keywords.
+              headers: { type: 'object', description: 'Any headers.' },
+              pattern: { type: 'string', default: 'x' },
+              place: { $ref: '#/$defs/examples' },
             },
             required: ['q'],
-            $defs: { foo: { type: 'string' } },
+            $defs: { examples: { type: 'string', examples: ['Rome'] } },
           },
         },
       ],
@@ -468,25 +471,85 @@ describe('callAgentModel — gemini (generateContent function calling)', () => {
     expect(b.tools).toEqual([
       {
         functionDeclarations: [
-          // Empty-properties object → emitted as a no-parameter function (no `parameters`).
+          // A tool that names no parameter is declared without a schema.
           { name: 'call_workflow', description: 'Run a sub-workflow.' },
           {
             name: 'search',
             description: 'Search.',
-            // additionalProperties/$defs/additionalItems stripped at every depth; structure kept.
-            parameters: {
+            parametersJsonSchema: {
               type: 'object',
+              additionalProperties: false,
               properties: {
                 q: { type: 'string', description: 'query' },
-                filters: { type: 'object', properties: { tag: { type: 'string' } } },
+                filters: {
+                  type: 'object',
+                  additionalProperties: true,
+                  properties: { tag: { type: 'string' } },
+                },
                 tags: { type: 'array', items: { type: 'string' } },
+                headers: { type: 'object', description: 'Any headers.' },
+                pattern: { type: 'string' },
+                place: { $ref: '#/$defs/examples' },
               },
               required: ['q'],
+              $defs: { examples: { type: 'string' } },
             },
           },
         ],
       },
     ]);
+  });
+
+  /** The schema Gemini is sent for a tool with these fields. */
+  async function sentSchema(fields: Record<string, unknown>, more: Record<string, unknown> = {}) {
+    const { invoke, transport } = run({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    const parameters = { type: 'object', properties: fields, ...more };
+    await invoke({
+      ...multiTurn('gemini', 'gemini-3.6-flash'),
+      tools: [{ name: 'find', description: 'Find.', parameters }],
+    });
+    const [declared] = (body(transport.requests[0]!).tools as { functionDeclarations: unknown[] }[])[0]!
+      .functionDeclarations as { parametersJsonSchema: Record<string, unknown> }[];
+    return declared!.parametersJsonSchema;
+  }
+
+  it('drops a reference whose target it does not send, and keeps what stands beside it', async () => {
+    const place = { type: 'object', properties: { city: { type: 'string' } } };
+    const refs = [
+      '#/definitions/Place',
+      '#/$defs/Other',
+      '#/$defs/constructor',
+      '#place',
+      'https://x.test/place',
+    ];
+    for (const $ref of refs) {
+      const sent = await sentSchema(
+        { near: { $ref, description: 'Where.' }, all: { type: 'array', items: { $ref } } },
+        { definitions: { Place: place }, $defs: { Place: { $anchor: 'place', ...place } } },
+      );
+      expect(sent).toEqual({
+        type: 'object',
+        properties: { near: { description: 'Where.' }, all: { type: 'array', items: {} } },
+        $defs: { Place: place },
+      });
+    }
+  });
+
+  it('sends nothing beside a reference it keeps but other $ keywords', async () => {
+    const near = { type: 'object', description: 'Where.', $defs: { City: { type: 'string' } } };
+    const sent = await sentSchema(
+      {
+        near: { $ref: '#/$defs/a~1b', ...near },
+        first: { $ref: '#/properties/list/anyOf/0' },
+        list: { anyOf: [{ type: 'string' }, { $ref: '#', title: 'Again' }] },
+      },
+      { $defs: { 'a/b': { type: 'string' } } },
+    );
+    expect(sent.properties).toEqual({
+      near: { $ref: '#/$defs/a~1b', $defs: { City: { type: 'string' } } },
+      first: { $ref: '#/properties/list/anyOf/0' },
+      list: { anyOf: [{ type: 'string' }, { $ref: '#' }] },
+    });
   });
 });
 
