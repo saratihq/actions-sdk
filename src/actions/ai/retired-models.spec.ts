@@ -52,8 +52,17 @@ describe('a model its vendor has turned off', () => {
   });
 });
 
-describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s', (model) => {
-  /** What a saved step and a saved agent send at `now`, and what the step says it ran on. */
+const OFFERED = ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'];
+const DATED = [
+  'gpt-4o-2024-08-06',
+  'gpt-4o-2024-11-20',
+  'gpt-4o-mini-2024-07-18',
+  'gpt-4.1-2025-04-14',
+  'gpt-4.1-mini-2025-04-14',
+];
+
+describe.each([...OFFERED, ...DATED])('a saved %s', (model) => {
+  /** What a saved step and a saved agent send at `now`, and the model each says it ran on. */
   async function sentAt(now: string) {
     jest.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
     const transport = new FakeTransport(() => ({
@@ -65,7 +74,7 @@ describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s'
     const http = new HttpClient();
     const props = { prompt: 'x', model, temperature: 0.2, maxTokens: 100 };
     const out = await openaiGenerateText.execute({ auth, http, props });
-    await callAgentModel(
+    const turn = await callAgentModel(
       {
         provider: 'openai',
         model,
@@ -78,12 +87,12 @@ describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s'
       auth,
       http,
     );
-    return { ranOn: out.model, bodies: transport.requests.map(({ body }) => body) };
+    return { ranOn: [out.model, turn.model], bodies: transport.requests.map(({ body }) => body) };
   }
 
   it('runs as saved until OpenAI turns it off', async () => {
     const { ranOn, bodies } = await sentAt('2027-01-13T23:59:59.999Z');
-    expect(ranOn).toBe(model);
+    expect(ranOn).toEqual([model, model]);
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body).toMatchObject({ model, temperature: 0.2, max_completion_tokens: 100 });
@@ -93,7 +102,7 @@ describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s'
 
   it('runs on gpt-6-luna from that day, without reasoning, and says so', async () => {
     const { ranOn, bodies } = await sentAt('2027-01-14T00:00:00Z');
-    expect(ranOn).toBe('gpt-6-luna');
+    expect(ranOn).toEqual(['gpt-6-luna', 'gpt-6-luna']);
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body).toMatchObject({
@@ -104,13 +113,13 @@ describe.each(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'])('a saved %s'
       });
     }
   });
+});
 
-  it('is shown with the model that takes over', () => {
-    expect(openaiGenerateText.props.model.options).toContainEqual({
-      label: `${model} (gpt-6-luna from January 14, 2027)`,
-      value: model,
-    });
-  });
+it('an offered model that OpenAI turns off is shown with the one that takes over', () => {
+  const shown = (openaiGenerateText.props.model.options as { label: string; value: string }[]).slice(2);
+  expect(shown).toEqual(
+    OFFERED.map((model) => ({ label: `${model} (gpt-6-luna from January 14, 2027)`, value: model })),
+  );
 });
 
 it('an OpenAI step starts on gpt-6-luna, and offers gpt-6-sol too', () => {
@@ -165,7 +174,7 @@ it('an agent whose saved model is turned off between two turns goes on with the 
     { role: 'tool', toolCallId: 'c1', content: 'done' },
   );
   now.mockReturnValue(Date.parse('2027-01-14T00:01:00Z'));
-  expect(await turn()).toMatchObject({ text: 'Paid.', toolCalls: [] });
+  expect(await turn()).toMatchObject({ text: 'Paid.', toolCalls: [], model: 'gpt-6-luna' });
 
   expect(transport.requests.map(({ body }) => body)).toMatchObject([
     { model: 'gpt-4o' },
