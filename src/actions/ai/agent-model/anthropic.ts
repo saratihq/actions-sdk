@@ -2,6 +2,7 @@ import type { JsonValue } from '../../../core/http/types';
 import { claudeEnding, NON_STREAMING_CAP } from '../claude';
 import { asArray, asRecord } from '../json';
 import {
+  answersToolResults,
   boundToolChoice,
   completedTurn,
   normalizeUsage,
@@ -87,11 +88,6 @@ function isReasoning(block: unknown): boolean {
   return typeof type === 'string' && REASONING_BLOCKS.has(type);
 }
 
-// Claude can end its turn on tool results with nothing to add to them.
-function endedOnToolResults(data: unknown, req: AgentModelRequest | undefined): boolean {
-  return asRecord(data)?.stop_reason === 'end_turn' && req?.messages.at(-1)?.role === 'tool';
-}
-
 function parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult {
   const content = asArray(asRecord(data)?.content);
   if (!content) throwNoTurn('claude');
@@ -117,7 +113,8 @@ function parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult
     ...(usage ? { usage } : {}),
     ...(replay ? { replay } : {}),
   };
-  return completedTurn('claude', claudeEnding(data), turn, endedOnToolResults(data, req));
+  const mayBeEmpty = asRecord(data)?.stop_reason === 'end_turn' && answersToolResults(req);
+  return completedTurn('claude', claudeEnding(data), turn, mayBeEmpty);
 }
 
 /** The Anthropic tool-aware adapter. */
