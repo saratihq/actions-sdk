@@ -287,7 +287,7 @@ describe('gemini.generate_text', () => {
     ['gemini-3.6-flash', 32_768],
     ['gemini-3.8-flash', 32_768],
     ['gemini-3.5-flash-lite', 32_768],
-    ['gemini-4-argon', 32_768],
+    ['gemini-4-carbon', 32_768],
     ['gemini-9-unlisted', 32_768],
   ])('sends %s a blank Max tokens as %i', async (model, maxOutputTokens) => {
     const { auth, http, transport } = fake(
@@ -305,7 +305,7 @@ describe('gemini.generate_text', () => {
 
   it("offers the four models and leaves Max tokens blank for the model's default", () => {
     expect(geminiGenerateText.props.model.options).toEqual(
-      ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-argon'].map((m) => ({
+      ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon'].map((m) => ({
         label: m,
         value: m,
       })),
@@ -393,7 +393,7 @@ describe('generate_text run directly, without the props defaults', () => {
     [
       'gemini',
       geminiGenerateText,
-      'gemini-4-argon',
+      'gemini-4-carbon',
       { candidates: [{ content: { parts: [{ text: 'ok' }] } }] },
       'generationConfig',
       { maxOutputTokens: 32_768 },
@@ -425,7 +425,7 @@ describe('generate_text run directly, without the props defaults', () => {
 });
 
 describe('gemini.generate_text long decode', () => {
-  const props = { prompt: 'Write the full report.', model: 'gemini-4-argon', maxTokens: 262_144 };
+  const props = { prompt: 'Write the full report.', model: 'gemini-4-carbon', maxTokens: 262_144 };
   const firstBody = {
     contents: [{ role: 'user', parts: [{ text: 'Write the full report.' }] }],
     generationConfig: { maxOutputTokens: 262_144 },
@@ -459,7 +459,7 @@ describe('gemini.generate_text long decode', () => {
     expect(new Set(transport.requests.map((r) => r.url)).size).toBe(1);
     expect(out).toEqual({
       text: 'Part one, part two.',
-      model: 'gemini-4-argon',
+      model: 'gemini-4-carbon',
       usage: {
         promptTokenCount: 30,
         thoughtsTokenCount: 32_768,
@@ -489,7 +489,7 @@ describe('gemini.generate_text long decode', () => {
       hop([{ text: 'The report so' }], 'MAX_TOKENS', { continuationToken: 't2' }),
     ]);
     const out = await geminiGenerateText.execute({ auth, http, props });
-    expect(out).toEqual({ text: 'The report so', model: 'gemini-4-argon' });
+    expect(out).toEqual({ text: 'The report so', model: 'gemini-4-carbon' });
     expect(transport.requests).toHaveLength(2);
   });
 

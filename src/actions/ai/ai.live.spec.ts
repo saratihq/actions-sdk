@@ -86,7 +86,7 @@ liveDescribe('ai — live generate_text via direct transport', () => {
   const impatient = new HttpClient({ defaultTimeoutMs: 1_000 });
   const longAnswers = [
     { action: geminiGenerateText, key: geminiKey, model: geminiGenerateText.props.model.defaultValue! },
-    { action: geminiGenerateText, key: geminiKey, model: 'gemini-4-argon' },
+    { action: geminiGenerateText, key: geminiKey, model: 'gemini-4-carbon' },
     { action: claudeGenerateText, key: anthropicKey, model: 'claude-sonnet-5' },
   ];
   for (const { action, key, model } of longAnswers) {

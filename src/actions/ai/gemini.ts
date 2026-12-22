@@ -23,7 +23,7 @@ export const geminiTimeoutMs = 1_200_000;
 
 type GeminiBody = { [key: string]: JsonValue };
 
-// Google's long-decode guide: a non-streaming REST call above 32,768 without a continuation token is a 400.
+// Google's long-decode guide: above 32,768 without a continuation token, a non-streaming REST call to Gemini 4 Carbon is a 400.
 const REST_REQUEST_CAP = 32_768;
 
 /** The `:generateContent` request body. `systemInstruction` and JSON mode live in their own slots. */
@@ -113,7 +113,7 @@ export const geminiGenerateText = makeGenerateText({
   description: 'Generate text from a prompt using a Google Gemini model.',
   auth: geminiAuth,
   defaultModel: 'gemini-3.6-flash',
-  models: ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-argon'],
+  models: ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon'],
   defaultMaxTokens: () => REST_REQUEST_CAP,
   timeoutMs: geminiTimeoutMs,
   buildUrl: (input) =>

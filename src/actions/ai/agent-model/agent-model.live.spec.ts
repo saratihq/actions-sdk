@@ -17,11 +17,6 @@ import type {
 type Echoing = 'gemini' | 'claude';
 type Expectation = (status: number) => void;
 
-interface Patch {
-  headers?: Record<string, string>;
-  body?: Record<string, JsonValue>;
-}
-
 interface Outcome {
   status: number;
   type: string;
@@ -33,9 +28,8 @@ interface Suite {
   provider: Echoing;
   model: string;
   key: string | undefined;
-  patch: Patch;
   withoutReasoning: Expectation;
-  asV022: Expectation;
+  rebuilt: Expectation;
 }
 
 const CALL_TIMEOUT = 120_000;
@@ -50,12 +44,6 @@ const WEATHER: AgentToolSchema = {
 const PROMPT =
   'I am choosing between Paris and Tokyo for an outdoor lunch today. Call get_weather once for each city, ' +
   'then weigh the two forecasts and recommend one.';
-
-// Opts an older account into the preserved-thinking prefix check that accounts created from 2026-08-31 get by default.
-const PREFIX_CHECK: Patch = {
-  headers: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' },
-  body: { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'error' } } },
-};
 
 const REASONING_BLOCKS = new Set(['thinking', 'redacted_thinking']);
 
@@ -126,8 +114,8 @@ function liveSuite(suite: Suite): void {
       const adapter = agentModelAdapters[suite.provider];
       const res = await http.post<unknown>(adapter.buildUrl(req), {
         auth,
-        headers: { ...adapter.extraHeaders, ...suite.patch.headers },
-        body: { ...(adapter.buildBody(req) as Record<string, JsonValue>), ...suite.patch.body },
+        ...(adapter.extraHeaders ? { headers: adapter.extraHeaders } : {}),
+        body: adapter.buildBody(req),
         throwOnError: false,
       });
       if (res.status !== 200) return { status: res.status, type: errorType(res.data) };
@@ -169,11 +157,11 @@ function liveSuite(suite: Suite): void {
     );
 
     it(
-      'round 2 as v0.2.2 sends it: the turn rebuilt from its text and calls',
+      'round 2 as v0.3.0 sends it: the turn rebuilt from its text and calls',
       async () => {
         const outcome = await send(answered(opening, turn, undefined));
-        report(`${suite.label} round 2, turn rebuilt as v0.2.2 does`, outcome);
-        suite.asV022(outcome.status);
+        report(`${suite.label} round 2, turn rebuilt as v0.3.0 does`, outcome);
+        suite.rebuilt(outcome.status);
       },
       CALL_TIMEOUT,
     );
@@ -210,28 +198,18 @@ liveDescribe('agent model — live: reasoning state survives the tool round', ()
       provider: 'gemini',
       model: 'gemini-3.6-flash',
       key: geminiKey,
-      patch: {},
       withoutReasoning: rejected,
-      asV022: rejected,
+      rebuilt: rejected,
     },
-    ...['claude-sonnet-5', 'claude-sonnet-5-5'].map((model) => ({
+    // claude-sonnet-5-6 refuses, on every account, thinking sent back after the tools or an earlier message changed.
+    ...['claude-sonnet-5', 'claude-sonnet-5-6'].map((model) => ({
       label: `claude ${model}`,
       provider: 'claude' as const,
       model,
       key: anthropicKey,
-      patch: {},
       withoutReasoning: recorded,
-      asV022: recorded,
+      rebuilt: recorded,
     })),
-    {
-      label: 'claude claude-sonnet-5-5, prefix check on',
-      provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      key: anthropicKey,
-      patch: PREFIX_CHECK,
-      withoutReasoning: recorded,
-      asV022: recorded,
-    },
   ];
   suites.forEach(liveSuite);
 });

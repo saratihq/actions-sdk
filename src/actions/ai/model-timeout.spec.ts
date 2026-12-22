@@ -46,7 +46,7 @@ describe('model calls wait as long as each vendor documents for a non-streaming 
   it.each([
     ['openai', 10, openaiGenerateText, 'gpt-4o'],
     ['claude', 10, claudeGenerateText, 'claude-sonnet-5'],
-    ['gemini', 20, geminiGenerateText, 'gemini-4-argon'],
+    ['gemini', 20, geminiGenerateText, 'gemini-4-carbon'],
     ['mistral', 5, mistralGenerateText, 'mistral-large-latest'],
   ] as const)(
     '%s.generate_text waits %i minutes for the model, then fails once without resending',
@@ -95,7 +95,7 @@ describe('model calls wait as long as each vendor documents for a non-streaming 
         geminiGenerateText.execute({
           auth,
           http,
-          props: { prompt: 'x', model: 'gemini-4-argon', maxTokens: 262_144 },
+          props: { prompt: 'x', model: 'gemini-4-carbon', maxTokens: 262_144 },
         }),
       [continuation],
     );
