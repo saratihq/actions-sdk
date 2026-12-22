@@ -35,13 +35,13 @@ describe('openai.generate_text', () => {
       props: {
         prompt: 'Say hi',
         system: 'Be terse',
-        model: 'gpt-4o-mini',
+        model: 'gpt-6-luna',
         temperature: 0.2,
         maxTokens: 256,
       },
     });
 
-    expect(out).toEqual({ text: 'hi from openai', model: 'gpt-4o-mini', usage: { total_tokens: 7 } });
+    expect(out).toEqual({ text: 'hi from openai', model: 'gpt-6-luna', usage: { total_tokens: 7 } });
     const req = transport.requests[0]!;
     expect(req.method).toBe('POST');
     expect(req.url).toBe('https://api.openai.com/v1/chat/completions');
@@ -49,16 +49,17 @@ describe('openai.generate_text', () => {
       model: string;
       messages: Array<{ role: string; content: string }>;
       temperature: number;
-      max_tokens: number;
+      max_completion_tokens: number;
       response_format?: { type: string };
     };
-    expect(body.model).toBe('gpt-4o-mini');
+    expect(body.model).toBe('gpt-6-luna');
     expect(body.messages).toEqual([
       { role: 'system', content: 'Be terse' },
       { role: 'user', content: 'Say hi' },
     ]);
     expect(body.temperature).toBe(0.2);
-    expect(body.max_tokens).toBe(256);
+    expect(body.max_completion_tokens).toBe(256);
+    expect(body).not.toHaveProperty('max_tokens');
     expect(body.response_format).toBeUndefined();
   });
 
@@ -67,27 +68,27 @@ describe('openai.generate_text', () => {
     await openaiGenerateText.execute({
       auth,
       http,
-      props: { prompt: 'JSON please', model: 'gpt-4o', jsonOutput: true },
+      props: { prompt: 'JSON please', model: 'gpt-6-luna', jsonOutput: true },
     });
     const body = transport.requests[0]!.body as {
       messages: Array<{ role: string }>;
-      max_tokens: number;
+      max_completion_tokens: number;
       response_format?: { type: string };
     };
     expect(body.response_format).toEqual({ type: 'json_object' });
     expect(body.messages).toEqual([{ role: 'user', content: 'JSON please' }]);
-    expect(body.max_tokens).toBe(1024);
+    expect(body.max_completion_tokens).toBe(1024);
   });
 
   it('throws provider_error when the response has no text', async () => {
     const { auth, http } = fake(constant({ choices: [] }));
     await expect(
-      openaiGenerateText.execute({ auth, http, props: { prompt: 'x', model: 'gpt-4o' } }),
+      openaiGenerateText.execute({ auth, http, props: { prompt: 'x', model: 'gpt-6-luna' } }),
     ).rejects.toMatchObject({ code: 'provider_error' });
   });
 
   it('parseProps rejects a missing required prompt', () => {
-    expect(() => parseProps(openaiGenerateText.props, { model: 'gpt-4o' })).toThrow(/prompt/);
+    expect(() => parseProps(openaiGenerateText.props, { model: 'gpt-6-luna' })).toThrow(/prompt/);
   });
 });
 
@@ -405,9 +406,9 @@ describe('generate_text run directly, without the props defaults', () => {
     [
       'openai',
       openaiGenerateText,
-      'gpt-4o',
+      'gpt-6-luna',
       { choices: [{ message: { content: 'ok' } }] },
-      'max_tokens',
+      'max_completion_tokens',
       1024,
     ],
     [
@@ -630,7 +631,7 @@ describe('generate_text cut off at Max tokens', () => {
     [
       'openai',
       openaiGenerateText,
-      'gpt-4o',
+      'gpt-6-luna',
       { choices: [{ message: { content: cut }, finish_reason: 'length' }] },
     ],
   ])('%s returns the text it got and says it was cut off', async (_, action, model, data) => {

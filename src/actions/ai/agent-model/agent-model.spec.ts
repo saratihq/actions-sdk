@@ -157,7 +157,7 @@ describe('callAgentModel — openai (Chat Completions tool calling)', () => {
       ],
       usage: { prompt_tokens: 150, completion_tokens: 50, total_tokens: 200 },
     });
-    const out = await invoke(multiTurn('openai', 'gpt-4o'));
+    const out = await invoke(multiTurn('openai', 'gpt-6-luna'));
     expect(out.toolCalls).toEqual([
       { id: 'call_12345xyz', name: 'get_horoscope', input: { sign: 'Aquarius' } },
     ]);
@@ -175,14 +175,14 @@ describe('callAgentModel — openai (Chat Completions tool calling)', () => {
       ],
       usage: { prompt_tokens: 60, completion_tokens: 20, total_tokens: 80 },
     });
-    const out = await invoke(multiTurn('openai', 'gpt-4o'));
+    const out = await invoke(multiTurn('openai', 'gpt-6-luna'));
     expect(out.text).toBe('Next Tuesday you befriend an otter.');
     expect(out.toolCalls).toEqual([]);
   });
 
   it('serializes tools + the assistant tool_calls turn + the role:tool result', async () => {
     const { invoke, transport } = run({ choices: [{ message: { content: 'ok' } }] });
-    await invoke(multiTurn('openai', 'gpt-4o'));
+    await invoke(multiTurn('openai', 'gpt-6-luna'));
     const req = transport.requests[0]!;
     expect(req.url).toBe('https://api.openai.com/v1/chat/completions');
     const b = body(req);
@@ -216,7 +216,8 @@ describe('callAgentModel — openai (Chat Completions tool calling)', () => {
       },
       { role: 'tool', tool_call_id: 'call_1', name: 'get_weather', content: '15 C' },
     ]);
-    expect(b.max_tokens).toBe(1024);
+    expect(b).toMatchObject({ max_completion_tokens: 1024, reasoning_effort: 'none' });
+    expect(b).not.toHaveProperty('max_tokens');
   });
 });
 
@@ -699,7 +700,7 @@ describe('callAgentModel — claude tool-call ids are unique within a turn', () 
 });
 
 describe.each([
-  ['openai', 'gpt-4o'],
+  ['openai', 'gpt-6-luna'],
   ['mistral', 'mistral-large-latest'],
 ] as const)('callAgentModel — %s tool-call ids are unique within a turn', (provider, model) => {
   const chat = (calls: WireCall[]) => run(chatTurn(calls)).invoke(multiTurn(provider, model));
@@ -1170,6 +1171,7 @@ describe('callAgentModel — gemini thought signatures go back in the exact part
       fnCall('Tokyo', 'fc_t'),
     ]);
     expect(await parseTurn('gemini', response)).toStrictEqual({
+      model: ECHO_MODEL.gemini,
       toolCalls: [
         { id: 'fc_p', name: 'get_weather', input: { location: 'Paris' } },
         { id: 'fc_t', name: 'get_weather', input: { location: 'Tokyo' } },
@@ -1247,6 +1249,7 @@ describe('callAgentModel — claude thinking blocks go back unmodified', () => {
       toolUse('toolu_p', 'Paris'),
     ]);
     expect(await parseTurn('claude', response)).toStrictEqual({
+      model: ECHO_MODEL.claude,
       text: 'Let me check.',
       toolCalls: [{ id: 'toolu_p', name: 'get_weather', input: { location: 'Paris' } }],
       replay: { provider: 'claude', content: rawClaude(response) },
@@ -1321,6 +1324,7 @@ describe('callAgentModel — a final answer that carries reasoning state keeps i
     '%s: a text-only turn records its replay and goes back as returned',
     async (provider, response, raw, sent) => {
       expect(await parseTurn(provider, response)).toStrictEqual({
+        model: ECHO_MODEL[provider],
         text: 'Go to Paris.',
         toolCalls: [],
         replay: { provider, content: raw },
@@ -1425,7 +1429,8 @@ describe('callAgentModel — a reasoning-free turn parses and goes back byte-for
   ] as const)(
     '%s, %s: no `replay` key, the same parse and the same next body',
     async (provider, _, response, golden) => {
-      const turn = await parseTurn(provider, response);
+      const { model, ...turn } = await parseTurn(provider, response);
+      expect(model).toBe(ECHO_MODEL[provider]);
       expect(turn).not.toHaveProperty('replay');
       expect(JSON.stringify({ parsed: turn, body: await echoTrip(provider, [response]) })).toBe(
         JSON.stringify(golden),
@@ -1556,7 +1561,7 @@ describe('callAgentModel — a zero-tool request omits `tools` entirely', () => 
 
   it('openai: no `tools` key (empty array 400s)', async () => {
     const { invoke, transport } = run({ choices: [{ message: { content: 'hi' } }] });
-    await invoke(zeroTool('openai', 'gpt-4o'));
+    await invoke(zeroTool('openai', 'gpt-6-luna'));
     expect(body(transport.requests[0]!)).not.toHaveProperty('tools');
   });
 
@@ -1577,7 +1582,7 @@ describe('callAgentModel — a zero-tool request omits `tools` entirely', () => 
 
 describe('callAgentModel — dispatcher', () => {
   it('rejects an unknown provider with invalid_input', async () => {
-    const req = { ...multiTurn('openai', 'gpt-4o'), provider: 'grok' as AgentModelRequest['provider'] };
+    const req = { ...multiTurn('openai', 'gpt-6-luna'), provider: 'grok' as AgentModelRequest['provider'] };
     await expect(
       callAgentModel(
         req,
@@ -1589,6 +1594,6 @@ describe('callAgentModel — dispatcher', () => {
 
   it('throws provider_error when the response has no model turn', async () => {
     const { invoke } = run({ choices: [] });
-    await expect(invoke(multiTurn('openai', 'gpt-4o'))).rejects.toMatchObject({ code: 'provider_error' });
+    await expect(invoke(multiTurn('openai', 'gpt-6-luna'))).rejects.toMatchObject({ code: 'provider_error' });
   });
 });

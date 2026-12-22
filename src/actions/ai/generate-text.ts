@@ -6,7 +6,7 @@ import { checkbox, dropdown, longText, number } from '../../core/props';
 import { type Ending, endingOf, type StopReasons, unfinished, unfinishedMessage } from './ending';
 import { asArray, asRecord } from './json';
 import { postModel } from './model-call';
-import { refuseRetiredModel } from './retired-models';
+import { modelLabel, modelToRun, refuseRetiredModel, retiredModels } from './retired-models';
 
 /** The "generate text" family: one prompt-in / text-out action per LLM provider, from a single factory. */
 
@@ -100,7 +100,8 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
         description: 'Which model to call.',
         required: true,
         defaultValue: config.defaultModel,
-        options: config.models.map((model) => ({ label: model, value: model })),
+        options: config.models.map((model) => ({ label: modelLabel(model), value: model })),
+        retired: retiredModels(config.slug),
       }),
       temperature: number({
         label: 'Temperature',
@@ -117,12 +118,13 @@ export function makeGenerateText<TBody extends JsonValue>(config: ProviderConfig
     },
     async run({ auth, props, http }): Promise<GenerateTextOutput> {
       refuseRetiredModel(config.slug, props.model);
+      const model = modelToRun(props.model);
       const input: GenerateInput = {
         prompt: props.prompt,
         ...(props.system !== undefined ? { system: props.system } : {}),
-        model: props.model,
+        model,
         ...(props.temperature !== undefined ? { temperature: props.temperature } : {}),
-        maxTokens: props.maxTokens ?? defaultMaxTokens(props.model),
+        maxTokens: props.maxTokens ?? defaultMaxTokens(model),
         jsonOutput: props.jsonOutput ?? false,
       };
       const url = config.buildUrl(input);
@@ -179,8 +181,8 @@ export function usageField(data: unknown, key: string): unknown {
 
 // ─── OpenAI-shaped chat completions (OpenAI + Mistral) ───
 
-/** The `/chat/completions` request body OpenAI and Mistral both accept. */
-export function chatCompletionBody(input: GenerateInput): JsonValue {
+/** What a `/chat/completions` request says the same way to OpenAI and Mistral; each adds its own token limit. */
+export function chatCompletionBody(input: GenerateInput): Record<string, JsonValue> {
   return {
     model: input.model,
     messages: [
@@ -188,7 +190,6 @@ export function chatCompletionBody(input: GenerateInput): JsonValue {
       { role: 'user', content: input.prompt },
     ],
     ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-    max_tokens: input.maxTokens,
     ...(input.jsonOutput ? { response_format: { type: 'json_object' } } : {}),
   };
 }

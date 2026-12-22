@@ -6,7 +6,7 @@ import { geminiAuth, geminiTimeoutMs } from '../gemini';
 import { mistralAuth, mistralTimeoutMs } from '../mistral';
 import { postModel } from '../model-call';
 import { openaiAuth, openaiTimeoutMs } from '../openai';
-import { refuseRetiredModel } from '../retired-models';
+import { modelToRun, refuseRetiredModel } from '../retired-models';
 import { anthropicAgentAdapter } from './anthropic';
 import { mistralAgentAdapter, openaiAgentAdapter } from './chat-completions';
 import { geminiAgentAdapter } from './gemini';
@@ -28,12 +28,16 @@ const TIMEOUT_MS: Record<AgentProvider, number> = {
   gemini: geminiTimeoutMs,
 };
 
-/** Generate one agent turn against `req.provider`; throws `invalid_input` for an unknown provider. */
+/**
+ * Generate one agent turn against `req.provider`; throws `invalid_input` for an unknown provider. `model` is the one
+ * the turn ran on: the one asked for, or the vendor's replacement once it is turned off.
+ */
 export async function callAgentModel(
-  req: AgentModelRequest,
+  asked: AgentModelRequest,
   auth: AuthHandle,
   http: HttpClient,
-): Promise<AgentModelResult> {
+): Promise<AgentModelResult & { model: string }> {
+  const req = { ...asked, model: modelToRun(asked.model) };
   const adapter = ADAPTERS[req.provider];
   if (!adapter) {
     throw new ActionError({
@@ -52,7 +56,7 @@ export async function callAgentModel(
     body: adapter.buildBody(req),
     timeoutMs: TIMEOUT_MS[req.provider],
   });
-  return adapter.parseResponse(data, req);
+  return { ...adapter.parseResponse(data, req), model: req.model };
 }
 
 /** The four provider adapters, exposed for targeted testing / advanced binding. */

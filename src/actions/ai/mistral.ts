@@ -37,7 +37,7 @@ export const mistralGenerateText = makeGenerateText({
   defaultMaxTokens: (model) => MODEL_MAX_TOKENS[model] ?? REASONING_MAX_TOKENS,
   timeoutMs: mistralTimeoutMs,
   buildUrl: () => 'https://api.mistral.ai/v1/chat/completions',
-  buildBody: chatCompletionBody,
+  buildBody: (input) => ({ ...chatCompletionBody(input), max_tokens: input.maxTokens }),
   extractText: chatCompletionText,
   ending: chatCompletionEnding,
   extractUsage: (data) => usageField(data, 'usage'),

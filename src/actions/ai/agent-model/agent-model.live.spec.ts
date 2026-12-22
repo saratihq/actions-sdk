@@ -19,6 +19,8 @@ interface Suite {
   key: string;
   /** Whether the model thinks, so its tool turn must come back with something to send back. */
   thinks: boolean;
+  /** Sent where the vendor takes one beside tools. */
+  temperature?: number;
   /** A change to round 2 that the vendor's documentation says it answers with a 400. */
   refuses?: { what: string; change: (req: AgentModelRequest) => AgentModelRequest };
 }
@@ -79,7 +81,7 @@ const SUITES: Suite[] = [
     refuses: { what: 'the tools taken away after it thought', change: (req) => ({ ...req, tools: [] }) },
   },
   { provider: 'mistral', model: 'mistral-large-latest', key: 'MISTRAL_API_KEY', thinks: true },
-  { provider: 'openai', model: 'gpt-4.1-mini', key: 'OPENAI_API_KEY', thinks: false },
+  { provider: 'openai', model: 'gpt-6-luna', key: 'OPENAI_API_KEY', thinks: false, temperature: 0.2 },
 ];
 
 /** The conversation after `turn`, each call answered by `result`. */
@@ -106,7 +108,7 @@ function answered(
 
 const forecast = (index: number): string => JSON.stringify({ tempC: 18 + index, sky: 'clear' });
 
-function liveSuite({ provider, model, key, thinks, refuses }: Suite): void {
+function liveSuite({ provider, model, key, thinks, temperature, refuses }: Suite): void {
   const value = process.env[key];
   const label = `${provider} ${model}`;
   (value ? describe : describe.skip)(label, () => {
@@ -121,6 +123,7 @@ function liveSuite({ provider, model, key, thinks, refuses }: Suite): void {
       messages,
       tools: [WEATHER],
       maxTokens: MAX_TOKENS,
+      ...(temperature === undefined ? {} : { temperature }),
     });
 
     async function send(what: string, req: AgentModelRequest): Promise<AgentModelResult> {
@@ -210,6 +213,29 @@ function liveSuite({ provider, model, key, thinks, refuses }: Suite): void {
 
 liveDescribe('agent model — live', () => {
   SUITES.forEach(liveSuite);
+
+  const openaiKey = process.env.OPENAI_API_KEY;
+  (openaiKey ? it : it.skip)(
+    'openai gpt-6-sol calls a tool, with a temperature',
+    async () => {
+      const turn = await callAgentModel(
+        {
+          provider: 'openai',
+          model: 'gpt-6-sol',
+          system: '',
+          messages: [{ role: 'user', content: 'Call get_weather for Paris.' }],
+          tools: [WEATHER],
+          temperature: 0.2,
+          maxTokens: 1_024,
+        },
+        createDirectAuth(agentModelAuth.openai, { type: 'apiKey', value: openaiKey ?? '' }),
+        new HttpClient(),
+      );
+      console.log(`live: openai gpt-6-sol → ${turn.toolCalls.length} calls`);
+      expect(turn.toolCalls[0]).toMatchObject({ name: 'get_weather' });
+    },
+    TIMEOUT,
+  );
 
   it('says which vendors it tested', () => {
     reportLive(Object.fromEntries(SUITES.map(({ provider, model, key }) => [`${provider} ${model}`, key])));

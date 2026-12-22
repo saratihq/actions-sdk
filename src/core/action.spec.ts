@@ -118,6 +118,7 @@ describe('toManifest — UPPERCASE prop mapping', () => {
         label: 'Stat',
         required: false,
         options: [{ label: 'X', value: 'x' }],
+        retired: ['w'],
       }),
     },
     run: () => Promise.resolve(null),
@@ -136,5 +137,7 @@ describe('toManifest — UPPERCASE prop mapping', () => {
     // Static options inline for the client; dynamic ones load at runtime.
     expect(manifest.props.static?.options).toHaveLength(1);
     expect(manifest.props.dynamic?.options).toBeUndefined();
+    expect(manifest.props.static?.retired).toEqual(['w']);
+    expect(manifest.props.dynamic).not.toHaveProperty('retired');
   });
 });

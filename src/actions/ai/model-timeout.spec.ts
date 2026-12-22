@@ -44,7 +44,7 @@ describe('model calls wait as long as each vendor documents for a non-streaming 
   afterEach(() => jest.useRealTimers());
 
   it.each([
-    ['openai', 10, openaiGenerateText, 'gpt-4o'],
+    ['openai', 10, openaiGenerateText, 'gpt-6-luna'],
     ['claude', 10, claudeGenerateText, 'claude-sonnet-5'],
     ['gemini', 20, geminiGenerateText, 'gemini-4-carbon'],
     ['mistral', 5, mistralGenerateText, 'mistral-large-latest'],
@@ -58,7 +58,7 @@ describe('model calls wait as long as each vendor documents for a non-streaming 
   );
 
   it.each([
-    ['openai', 10, 'gpt-4o'],
+    ['openai', 10, 'gpt-6-luna'],
     ['claude', 10, 'claude-sonnet-5'],
     ['gemini', 20, 'gemini-3.6-flash'],
     ['mistral', 5, 'mistral-large-latest'],
