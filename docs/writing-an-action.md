@@ -43,6 +43,9 @@ export const createIssue = defineAction({
 | `file`                    | a file handle                                                         |
 | `dateTime`                | ISO 8601 string                                                       |
 
+A blank string for a `number`, `checkbox` or `dateTime` means "not set": the field takes its `defaultValue`,
+or is reported as missing when it is required. Every other kind receives a blank as it is.
+
 A `dropdown` can load its choices from the user's connection:
 
 ```ts
@@ -141,6 +144,12 @@ await http.post(url, { auth, body: { … } });
 
 // Retries honor Retry-After and are automatic for idempotent, retryable failures.
 ```
+
+Each try stops after 30 seconds, or after `timeoutMs`. `timeLimitMs` bounds the whole call instead, every try
+and the waits between them included, and there is none unless you pass it. When it runs out, the call throws
+`transport_timeout` with `time limit of 10 seconds reached`, followed by the last failed try when there was
+one. Nothing is sent after that, and which requests are ever sent twice doesn't change. `http.send_request`
+offers it as **Time limit (seconds)**, from 1 to 120.
 
 For multi-page reads, the `paginate` helper covers cursor-in-body and `Link`-header APIs — see
 `slack.list_channels` for a worked example. Every failure is normalized to

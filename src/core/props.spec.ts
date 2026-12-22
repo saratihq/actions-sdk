@@ -51,6 +51,49 @@ describe('parseProps', () => {
     expect(() => parseProps(schemas, { name: 'a', count: 'abc' })).toThrow(/must be a number/);
   });
 
+  it.each(['', ' ', '\t\n'])('counts a number, date-time or checkbox left as %j as not set', (blank) => {
+    expect(parseProps(schemas, { name: 'a', count: blank, active: blank, when: blank })).toEqual({
+      name: 'a',
+      count: 5,
+    });
+    const required = {
+      count: number({ label: 'Count', required: true }),
+      active: checkbox({ label: 'Active', required: true }),
+      when: dateTime({ label: 'When', required: true }),
+    };
+    for (const name of Object.keys(required)) {
+      const others = { count: 1, active: true, when: '2026-12-22T00:00:00Z' };
+      expect(() => parseProps(required, { ...others, [name]: blank })).toThrow(
+        `required prop "${name}" is missing`,
+      );
+    }
+  });
+
+  it('keeps zero and false, which are set', () => {
+    expect(parseProps(schemas, { name: 'a', count: 0, active: false })).toEqual({
+      name: 'a',
+      count: 0,
+      active: false,
+    });
+    expect(parseProps(schemas, { name: 'a', count: ' 0 ', active: 'false' })).toEqual({
+      name: 'a',
+      count: 0,
+      active: false,
+    });
+  });
+
+  it.each(['', ' '])('keeps %j in every other kind, as before', (blank) => {
+    const others = {
+      short: shortText({ label: 'S', required: true, defaultValue: 'x' }),
+      long: longText({ label: 'L', required: false, defaultValue: 'x' }),
+      choice: dropdown<string, false>({ label: 'D', required: false, options: [], defaultValue: 'x' }),
+      payload: json({ label: 'J', required: false, defaultValue: 'x' }),
+    };
+    const input = { short: blank, long: blank, choice: blank, payload: blank };
+    expect(parseProps(others, input)).toEqual(input);
+    expect(() => parseProps(schemas, { name: 'a', tags: blank })).toThrow(/must be an array/);
+  });
+
   it('rejects a malformed date-time', () => {
     expect(() => parseProps(schemas, { name: 'a', when: 'not-a-date' })).toThrow(/ISO-8601/);
   });

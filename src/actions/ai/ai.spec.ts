@@ -77,6 +77,23 @@ describe('openai.generate_text', () => {
     expect(body.max_tokens).toBe(1024);
   });
 
+  it.each(['', ' '])(
+    'a Max tokens saved as %j uses its default, and a Temperature is not sent',
+    async (blank) => {
+      const { auth, http, transport } = fake(constant({ choices: [{ message: { content: 'ok' } }] }));
+      await openaiGenerateText.execute({
+        auth,
+        http,
+        props: { prompt: 'x', model: 'gpt-4o', maxTokens: blank, temperature: blank, jsonOutput: blank },
+      });
+      expect(transport.requests[0]!.body).toEqual({
+        model: 'gpt-4o',
+        messages: [{ role: 'user', content: 'x' }],
+        max_tokens: 1024,
+      });
+    },
+  );
+
   it('throws provider_error when the response has no text', async () => {
     const { auth, http } = fake(constant({ choices: [] }));
     await expect(

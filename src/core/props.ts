@@ -181,7 +181,15 @@ function schema<TKind extends PropKind, TValue, R extends boolean>(
 
 // ─── validation / coercion at the trust boundary ───
 
-/** Validate/coerce untrusted input into typed props; throws non-retryable `invalid_input` naming the field. */
+// A cleared field is saved as "", which can never be a value of these kinds; in a text field it can.
+const BLANK_IS_UNSET: ReadonlySet<PropKind> = new Set(['number', 'dateTime', 'checkbox']);
+
+function isUnset(kind: PropKind, raw: unknown): boolean {
+  if (raw === undefined || raw === null) return true;
+  return BLANK_IS_UNSET.has(kind) && typeof raw === 'string' && raw.trim() === '';
+}
+
+/** Validate/coerce untrusted input into typed props, a blank number, date-time or checkbox counting as not set; throws non-retryable `invalid_input` naming the field. */
 export function parseProps<TProps extends PropsSchema>(
   schemas: TProps,
   input: Record<string, unknown>,
@@ -189,9 +197,8 @@ export function parseProps<TProps extends PropsSchema>(
   const out: Record<string, unknown> = {};
   for (const [name, propSchema] of Object.entries(schemas)) {
     const raw = input[name];
-    const present = raw !== undefined && raw !== null;
 
-    if (!present) {
+    if (isUnset(propSchema.kind, raw)) {
       if (propSchema.required) {
         throw invalidInput(name, `required prop "${name}" is missing`);
       }
@@ -217,7 +224,7 @@ function coerce(name: string, propSchema: AnyPropSchema, raw: unknown): unknown 
     }
     case 'number': {
       if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-      if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) return Number(raw);
+      if (typeof raw === 'string' && Number.isFinite(Number(raw))) return Number(raw);
       throw invalidInput(name, `"${name}" must be a number`);
     }
     case 'checkbox': {
