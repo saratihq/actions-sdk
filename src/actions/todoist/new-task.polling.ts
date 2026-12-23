@@ -51,6 +51,7 @@ export const newTask = defineTrigger({
       query: { project_id: props.project, limit: PAGE_SIZE },
       extractItems: (res) => (res.data as TodoistPage<TodoistTask>)?.results ?? [],
       nextPage: todoistNextPage,
+      anySize: true,
     });
     if (await store.get(READS_ALL_KEY)) return tasks;
     // Tasks an earlier version never read are known once, not new; the mark comes last, so a stop in between repeats this.

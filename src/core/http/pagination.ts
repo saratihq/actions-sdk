@@ -1,5 +1,13 @@
 import type { AuthHandle } from '../auth';
 import { ActionError } from '../errors';
+import {
+  answerTooLarge,
+  inMb,
+  inPieces,
+  jsonPieceCounter,
+  responseLimitBytes,
+  responsePieceLimit,
+} from '../limits';
 import { HttpClient, type HttpResponse } from './client';
 import { readQuery } from './query';
 import { appendQuery, type QueryValue } from './types';
@@ -22,15 +30,18 @@ export interface PaginateOptions<TItem> {
   maxItems?: number;
   /** Hard safety cap on page fetches; a runaway cursor throws rather than looping forever. */
   maxPages?: number;
+  /** For a trigger's poll: the pages may hold any size together, since a refused poll would be refused again every time. */
+  anySize?: boolean;
 }
 
 const DEFAULT_MAX_PAGES = 50;
 
-/** Follow a provider's pagination to completion, collecting items across pages — the SDK's one pagination path. */
+/** Follow a provider's pagination to completion, collecting items across pages, which together may hold what one answer may — the SDK's one pagination path. */
 export async function paginate<TItem>(options: PaginateOptions<TItem>): Promise<TItem[]> {
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
   let url = appendQuery(options.url, options.query);
   const collected: TItem[] = [];
+  const check = pageCheck();
 
   for (let page = 0; ; page += 1) {
     if (page >= maxPages) {
@@ -44,7 +55,9 @@ export async function paginate<TItem>(options: PaginateOptions<TItem>): Promise<
       auth: options.auth,
       ...(options.headers ? { headers: options.headers } : {}),
     });
-    collected.push(...options.extractItems(response));
+    const items = options.extractItems(response);
+    if (!options.anySize) check(items);
+    for (const item of items) collected.push(item);
 
     if (options.maxItems !== undefined && collected.length >= options.maxItems) {
       return collected.slice(0, options.maxItems);
@@ -75,6 +88,23 @@ export function linkHeader(rel = 'next'): NextPageFn {
 
 // ─── internals ───
 
+/** Counts each page's items, and refuses them once all pages together hold more than one answer may; for a provider that needs a page loop of its own too. */
+export function pageCheck(): (items: unknown[]) => void {
+  const limit = responseLimitBytes();
+  const hasTooManyPieces = jsonPieceCounter();
+  let size = 0;
+  return (items) => {
+    const text = Buffer.from(JSON.stringify(items));
+    size += text.byteLength;
+    const most = size > limit ? inMb(limit) : hasTooManyPieces(text) ? inPieces(responsePieceLimit()) : null;
+    if (most === null) return;
+    throw answerTooLarge(
+      'pagination_limit',
+      `These pages hold more than ${most} together, the most a step can read. Ask for less, for example with a filter or a lower limit.`,
+    );
+  };
+}
+
 /** Read a nested value by key path; returns undefined if any hop is missing. */
 function readPath(data: unknown, path: string[]): unknown {
   let current: unknown = data;
@@ -98,9 +128,8 @@ function setQueryParam(url: string, key: string, value: string): string {
 /** Parse an RFC 5988 `Link` header into a `{ rel: url }` map. */
 function parseLinkHeader(header: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const part of header.split(',')) {
-    const match = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part.trim());
-    if (match?.[1] && match[2]) out[match[2]] = match[1];
+  for (const [, url, rel] of header.matchAll(/<([^<>]+)>\s*;\s*rel="([^"]+)"/g)) {
+    if (url && rel) out[rel] = url;
   }
   return out;
 }

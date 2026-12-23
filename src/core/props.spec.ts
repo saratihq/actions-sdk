@@ -51,23 +51,31 @@ describe('parseProps', () => {
     expect(() => parseProps(schemas, { name: 'a', count: 'abc' })).toThrow(/must be a number/);
   });
 
-  it.each(['', ' ', '\t\n'])('counts a number, date-time or checkbox left as %j as not set', (blank) => {
-    expect(parseProps(schemas, { name: 'a', count: blank, active: blank, when: blank })).toEqual({
-      name: 'a',
-      count: 5,
-    });
-    const required = {
-      count: number({ label: 'Count', required: true }),
-      active: checkbox({ label: 'Active', required: true }),
-      when: dateTime({ label: 'When', required: true }),
-    };
-    for (const name of Object.keys(required)) {
-      const others = { count: 1, active: true, when: '2026-12-22T00:00:00Z' };
-      expect(() => parseProps(required, { ...others, [name]: blank })).toThrow(
-        `required prop "${name}" is missing`,
-      );
-    }
-  });
+  it.each(['', ' ', '\t\n'])(
+    'counts a number, date-time, checkbox, file or multi-select left as %j as not set',
+    (blank) => {
+      expect(
+        parseProps(schemas, { name: 'a', count: blank, active: blank, when: blank, tags: blank }),
+      ).toEqual({
+        name: 'a',
+        count: 5,
+      });
+      const required = {
+        count: number({ label: 'Count', required: true }),
+        active: checkbox({ label: 'Active', required: true }),
+        when: dateTime({ label: 'When', required: true }),
+        doc: file({ label: 'Doc', required: true }),
+        tags: multiSelect<string, true>({ label: 'Tags', required: true, options: [] }),
+      };
+      for (const name of Object.keys(required)) {
+        const doc = { filename: 'a.txt', data: Buffer.from('hi') };
+        const others = { count: 1, active: true, when: '2026-12-22T00:00:00Z', doc, tags: ['a'] };
+        expect(() => parseProps(required, { ...others, [name]: blank })).toThrow(
+          `required prop "${name}" is missing`,
+        );
+      }
+    },
+  );
 
   it('keeps zero and false, which are set', () => {
     expect(parseProps(schemas, { name: 'a', count: 0, active: false })).toEqual({
@@ -91,7 +99,6 @@ describe('parseProps', () => {
     };
     const input = { short: blank, long: blank, choice: blank, payload: blank };
     expect(parseProps(others, input)).toEqual(input);
-    expect(() => parseProps(schemas, { name: 'a', tags: blank })).toThrow(/must be an array/);
   });
 
   it('rejects a malformed date-time', () => {

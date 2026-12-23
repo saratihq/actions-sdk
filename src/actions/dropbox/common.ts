@@ -1,6 +1,7 @@
 import type { AuthHandle, OAuth2Scheme } from '../../core/auth';
 import { ActionError } from '../../core/errors';
 import type { HttpClient } from '../../core/http/client';
+import { pageCheck } from '../../core/http/pagination';
 import type { JsonValue } from '../../core/http/types';
 
 /**
@@ -69,9 +70,12 @@ export async function listFolderPaged(
   maxPages: number = DEFAULT_MAX_PAGES,
 ): Promise<DropboxEntry[]> {
   const collected: DropboxEntry[] = [];
+  const check = pageCheck();
   let res = await http.post<DropboxListFolderResult>(`${DROPBOX_API_BASE}/files/list_folder`, { auth, body });
   for (let page = 0; ; page += 1) {
-    collected.push(...(res.data.entries ?? []));
+    const entries = res.data.entries ?? [];
+    check(entries);
+    collected.push(...entries);
     if (collected.length >= maxItems) return collected.slice(0, maxItems);
     if (!res.data.has_more || !res.data.cursor) return collected;
     if (page + 1 >= maxPages) {

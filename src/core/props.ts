@@ -182,14 +182,20 @@ function schema<TKind extends PropKind, TValue, R extends boolean>(
 // ─── validation / coercion at the trust boundary ───
 
 // A cleared field is saved as "", which can never be a value of these kinds; in a text field it can.
-const BLANK_IS_UNSET: ReadonlySet<PropKind> = new Set(['number', 'dateTime', 'checkbox']);
+const BLANK_IS_UNSET: ReadonlySet<PropKind> = new Set([
+  'number',
+  'dateTime',
+  'checkbox',
+  'file',
+  'multiSelect',
+]);
 
 function isUnset(kind: PropKind, raw: unknown): boolean {
   if (raw === undefined || raw === null) return true;
   return BLANK_IS_UNSET.has(kind) && typeof raw === 'string' && raw.trim() === '';
 }
 
-/** Validate/coerce untrusted input into typed props, a blank number, date-time or checkbox counting as not set; throws non-retryable `invalid_input` naming the field. */
+/** Validate/coerce untrusted input into typed props, a blank number, date-time, checkbox, file or multi-select counting as not set; throws non-retryable `invalid_input` naming the field. */
 export function parseProps<TProps extends PropsSchema>(
   schemas: TProps,
   input: Record<string, unknown>,

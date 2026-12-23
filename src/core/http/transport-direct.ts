@@ -3,7 +3,15 @@ import { isNativeError } from 'node:util/types';
 
 import type { AuthScheme, DirectCredential } from '../auth';
 import { ActionError, transportFailure } from '../errors';
-import { FILE_LIMIT_BYTES, inMb, responseLimitBytes } from '../limits';
+import {
+  answerTooLarge,
+  FILE_LIMIT_BYTES,
+  inMb,
+  inPieces,
+  jsonPieceCounter,
+  responseLimitBytes,
+  responsePieceLimit,
+} from '../limits';
 import { type CredentialScope, credentialScope } from './credential-scope';
 import { encodeForm } from './form';
 import { guardedFetch } from './guarded-fetch';
@@ -77,14 +85,26 @@ export class DirectTransport implements Transport {
     });
     // Binary hands back raw bytes verbatim — text-decoding them would corrupt the file.
     const origin = new URL(res.url || prepared.url).origin;
+    const tooMuch = (message: string): ActionError =>
+      answerTooLarge('http_error', READS_ONLY.has(prepared.method) ? message : message + MAY_BE_DONE);
     if (prepared.responseType === 'binary') {
       const refusal = `${origin} sent a file larger than ${inMb(FILE_LIMIT_BYTES)}, the most a step can read.`;
-      const data = await readBody(origin, () => bytesOf(res, FILE_LIMIT_BYTES, refusal));
-      return { status: res.status, headers, data };
+      const check = atMost(FILE_LIMIT_BYTES, () => tooMuch(refusal));
+      return { status: res.status, headers, data: await readBody(origin, () => bytesOf(res, check)) };
     }
+    const refuse = (most: string): ActionError =>
+      tooMuch(
+        `${origin} answered with more than ${most}, the most a step can read. Ask it for less, for example with a filter or smaller pages.`,
+      );
     const limit = responseLimitBytes();
-    const refusal = `${origin} answered with more than ${inMb(limit)}, the most a step can read. Ask it for less, for example with a filter or smaller pages.`;
-    const text = await readBody(origin, () => textOf(res, limit, refusal));
+    const checkSize = atMost(limit, () => refuse(inMb(limit)));
+    const hasTooManyPieces = isJson(headers['content-type']) ? jsonPieceCounter() : () => false;
+    const text = await readBody(origin, () =>
+      textOf(res, (part) => {
+        checkSize(part);
+        if (hasTooManyPieces(part)) throw refuse(inPieces(responsePieceLimit()));
+      }),
+    );
     return { status: res.status, headers, data: parseBody(text, headers['content-type']) };
   }
 
@@ -226,38 +246,50 @@ async function readBody<T>(origin: string, read: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The body, counted after decompression and let go of once it passes `limit`. */
-async function bytesOf(res: FetchLikeResponse, limit: number, refusal: string): Promise<Buffer> {
+const READS_ONLY: ReadonlySet<string> = new Set(['GET', 'HEAD']);
+// The app had answered by then, so what a request asked for may have happened.
+const MAY_BE_DONE = ' If this step creates, changes or deletes something, that may already be done.';
+
+/** Looks at each part of a body as it arrives, and throws to refuse the whole of it. */
+type BodyCheck = (part: Uint8Array) => void;
+
+function atMost(limit: number, refusal: () => ActionError): BodyCheck {
+  let size = 0;
+  return (part) => {
+    size += part.byteLength;
+    if (size > limit) throw refusal();
+  };
+}
+
+/** The body, checked after decompression and let go of once `check` refuses it. */
+async function bytesOf(res: FetchLikeResponse, check: BodyCheck): Promise<Buffer> {
   if (!res.body) {
     const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.byteLength > limit) throw tooMuch(refusal);
+    check(bytes);
     return bytes;
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
-  let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done || !value) return Buffer.concat(chunks);
-    size += value.byteLength;
-    if (size > limit) {
+    try {
+      check(value);
+    } catch (refusal) {
       // The refusal is the outcome, whatever closing the connection answers.
       reader.cancel().catch(() => undefined);
-      throw tooMuch(refusal);
+      throw refusal;
     }
     chunks.push(value);
   }
 }
 
-async function textOf(res: FetchLikeResponse, limit: number, refusal: string): Promise<string> {
-  if (res.body) return new TextDecoder().decode(await bytesOf(res, limit, refusal));
+async function textOf(res: FetchLikeResponse, check: BodyCheck): Promise<string> {
+  if (res.body) return new TextDecoder().decode(await bytesOf(res, check));
   const text = await res.text();
-  if (Buffer.byteLength(text) > limit) throw tooMuch(refusal);
+  check(Buffer.from(text));
   return text;
 }
-
-const tooMuch = (message: string): ActionError =>
-  new ActionError({ code: 'http_error', message, retryable: false });
 
 async function unlessAborted(start: () => unknown, signal: AbortSignal | undefined): Promise<void> {
   const aborted = (): ActionError =>
@@ -331,10 +363,13 @@ function valuesByParam(url: string): Map<string, string[]> {
   return byName;
 }
 
+const isJson = (contentType: string | undefined): boolean =>
+  contentType?.toLowerCase().includes('application/json') ?? false;
+
 /** Parse a response body: JSON when the content-type says so, else the raw text. */
 function parseBody(text: string, contentType: string | undefined): unknown {
   if (text.length === 0) return undefined;
-  if (contentType && contentType.toLowerCase().includes('application/json')) {
+  if (isJson(contentType)) {
     try {
       return JSON.parse(text) as unknown;
     } catch {

@@ -33,6 +33,15 @@ export function findFirst(search: Search): Found {
 
 export const findEvery = (search: Search): string[] => [...(search.text.match(patternOf(search, 'g')) ?? [])];
 
+export const slugOf = (text: string): string =>
+  text
+    .replace(/[\u0080-\u{10ffff}]/gu, (char) => char.normalize('NFKD')) // one character at a time, in one pass
+    .replace(/[\u0300-\u036f]/g, '') // strip combining diacritics
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
 const ENTITIES: Record<string, string> = {
   '&amp;': '&',
   '&lt;': '<',

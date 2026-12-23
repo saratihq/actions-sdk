@@ -1,5 +1,5 @@
 import { defineAction } from '../../core/action';
-import { cursorInBody, paginate } from '../../core/http/pagination';
+import { cursorInBody, pageCheck, paginate } from '../../core/http/pagination';
 import type { JsonValue } from '../../core/http/types';
 import { dropdown, json, number, shortText } from '../../core/props';
 import { HUBSPOT_API_BASE, type HubspotObject, hubspotAuth, ownerOptions } from './common';
@@ -202,6 +202,7 @@ export const searchContacts = defineAction({
     }
     const max = props.limit ?? 20;
     const contacts: HubspotObject[] = [];
+    const check = pageCheck();
     let after: string | undefined;
     let total = 0;
     for (let page = 0; page < 25 && contacts.length < max; page += 1) {
@@ -209,6 +210,7 @@ export const searchContacts = defineAction({
       if (after !== undefined) body.after = after;
       const res = await http.post<HubspotSearchResponse>(`${CONTACTS_URL}/search`, { auth, body });
       total = res.data.total ?? total;
+      check(res.data.results);
       contacts.push(...res.data.results);
       const next = res.data.paging?.next?.after;
       if (next === undefined) break;

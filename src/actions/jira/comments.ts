@@ -1,5 +1,6 @@
 import { defineAction } from '../../core/action';
 import type { JsonValue } from '../../core/http/types';
+import { assertReadable } from '../../core/limits';
 import { checkbox, dropdown, number, shortText } from '../../core/props';
 import { instanceUrlProp, jiraAuth, jiraJson, resolveJiraBase, textToAdf } from './common';
 
@@ -46,6 +47,7 @@ export const addComment = defineAction({
     const base = await resolveJiraBase(http, auth, props.instanceUrl);
     let body: JsonValue;
     if (props.isAdf) {
+      assertReadable('comment', props.comment);
       body = JSON.parse(props.comment) as JsonValue;
     } else {
       body = textToAdf(props.comment);

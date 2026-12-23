@@ -61,6 +61,7 @@ export {
 } from './core/http/multipart';
 export { buildForm, encodeForm, type FormInput, type FormScalar } from './core/http/form';
 export { DirectTransport, type DirectTransportOptions } from './core/http/transport-direct';
+export { jsonPieceCounter, responsePieceLimit } from './core/limits';
 export {
   cursorInBody,
   linkHeader,

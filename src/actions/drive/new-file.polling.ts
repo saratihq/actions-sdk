@@ -95,6 +95,7 @@ export const newFile = defineTrigger({
       extractItems: (res) => (res.data as DriveListEnvelope).files ?? [],
       nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
       maxItems: MAX_PER_POLL,
+      anySize: true,
     });
 
     return files

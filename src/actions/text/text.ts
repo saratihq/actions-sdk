@@ -20,6 +20,9 @@ const turndown = isolated<typeof Turndown>(require.resolve('./turndown.work'));
 /** Text times what is looked for and put in: up to here a plain search takes milliseconds and its result stays small. */
 const SMALL_SEARCH = 2_000_000;
 
+/** Characters: up to here a slug takes milliseconds. */
+const SMALL_TEXT = 100_000;
+
 /** Whether this search is small enough to run in the service itself; a pattern a person wrote can take any time. */
 function isSmall({ text, find, isPattern }: here.Search, replacement = ''): boolean {
   // A "$" in the replacement can stand for the whole text around the match.
@@ -161,16 +164,12 @@ export const slugify = defineAction({
   description: 'Convert the text to a URL-friendly slug.',
   auth: { type: 'none' },
   props: { text: shortText({ label: 'Text', required: true }) },
-  run: ({ props }): Promise<SlugifyResult> => {
-    const slug = props.text
-      .replace(/[\u0080-\u{10ffff}]/gu, (char) => char.normalize('NFKD')) // one character at a time, in one pass
-      .replace(/[\u0300-\u036f]/g, '') // strip combining diacritics
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    return Promise.resolve({ slug });
-  },
+  run: async ({ props }): Promise<SlugifyResult> => ({
+    slug:
+      props.text.length <= SMALL_TEXT
+        ? here.slugOf(props.text)
+        : await patterns('slugOf', 'text', props.text),
+  }),
 });
 
 export const DEFAULT_VALUE_TYPE = 'text.default_value';

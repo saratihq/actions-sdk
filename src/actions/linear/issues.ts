@@ -1,4 +1,5 @@
 import { defineAction } from '../../core/action';
+import { pageCheck } from '../../core/http/pagination';
 import { dropdown, longText, number, shortText } from '../../core/props';
 import { linearAuth, linearGraphql, PRIORITY_OPTIONS, teamOptions, userOptions } from './common';
 
@@ -185,6 +186,7 @@ export const listIssues = defineAction({
     const hasFilter = Object.keys(filter).length > 0;
     const max = props.limit ?? 50;
     const issues: LinearIssue[] = [];
+    const check = pageCheck();
     let cursor: string | null = null;
     // Cap the page walk so a runaway cursor can't loop forever (mirrors paginate()).
     for (let page = 0; page < 20 && issues.length < max; page += 1) {
@@ -195,6 +197,7 @@ export const listIssues = defineAction({
       };
       const conn = (await linearGraphql<{ issues: IssueConnection }>(http, auth, LIST_QUERY, variables))
         .issues;
+      check(conn.nodes);
       issues.push(...conn.nodes);
       if (!conn.pageInfo.hasNextPage || !conn.pageInfo.endCursor) break;
       cursor = conn.pageInfo.endCursor;

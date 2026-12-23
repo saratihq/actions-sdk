@@ -2,7 +2,7 @@ import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
 import { isolated } from '../../core/isolated';
-import { assertFits } from '../../core/limits';
+import { assertFits, assertReadable } from '../../core/limits';
 import { checkbox, json, longText, number, shortText } from '../../core/props';
 import type * as Work from './jsonata.work';
 
@@ -75,6 +75,7 @@ export const convertTextToJson = defineAction({
   auth: { type: 'none' },
   props: { text: longText({ label: 'Text', required: true }) },
   run: ({ props }): Promise<TextToJsonResult> => {
+    assertReadable('text', props.text);
     try {
       return Promise.resolve({ result: JSON.parse(props.text) as JsonValue });
     } catch (err) {

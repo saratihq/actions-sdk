@@ -77,7 +77,7 @@ describe('work modules', () => {
       'core/http/transport-direct.ts: new URLSearchParams({ v: secret })',
       'core/http/types.ts: new URLSearchParams()',
     ]);
-    expect(using(/\S*\.normalize\(/g)).toEqual(['actions/text/text.ts: char.normalize(']);
+    expect(using(/\S*\.normalize\(/g)).toEqual(['actions/text/patterns.work.ts: char.normalize(']);
   });
 
   it('leave the package without a library when it loads', () => {

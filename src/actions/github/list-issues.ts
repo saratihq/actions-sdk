@@ -40,6 +40,9 @@ export interface GithubIssue {
   pull_request?: unknown;
 }
 
+/** What is kept of a pull request, which GitHub lists among the issues: without its text it counts for nothing, and the walk still ends. */
+type PullRequestMark = { pull_request: object };
+
 /** A paginated REST read; GitHub paginates via the `Link` header (`rel="next"`), not a body cursor. */
 export const listIssues = defineAction({
   type: LIST_ISSUES_TYPE,
@@ -69,20 +72,23 @@ export const listIssues = defineAction({
   async run({ auth, props, http }): Promise<{ issues: GithubIssue[]; count: number }> {
     const owner = encodeURIComponent(props.owner);
     const repo = encodeURIComponent(props.repo);
-    const collected = await paginate<GithubIssue>({
+    const collected = await paginate<GithubIssue | PullRequestMark>({
       http,
       auth,
       url: `${GITHUB_API_BASE}/repos/${owner}/${repo}/issues`,
       query: { state: props.state ?? 'open', per_page: PAGE_SIZE },
       headers: GITHUB_HEADERS,
-      extractItems: (res) => (Array.isArray(res.data) ? (res.data as GithubIssue[]) : []),
+      extractItems: (res) =>
+        Array.isArray(res.data)
+          ? (res.data as GithubIssue[]).map((row) => (row.pull_request ? { pull_request: {} } : row))
+          : [],
       nextPage: linkHeader('next'),
       // Over-collect vs. the cap: the endpoint interleaves PRs we drop below.
       maxItems: (props.limit ?? DEFAULT_MAX_ISSUES) * 2,
     });
     // GitHub's issues endpoint includes pull requests; a "list issues" action must not.
     const issues = collected
-      .filter((issue) => !issue.pull_request)
+      .filter((row): row is GithubIssue => !row.pull_request)
       .slice(0, props.limit ?? DEFAULT_MAX_ISSUES);
     return { issues, count: issues.length };
   },

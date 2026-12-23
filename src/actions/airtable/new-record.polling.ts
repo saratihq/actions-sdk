@@ -91,6 +91,7 @@ export const newRecord = defineTrigger({
       extractItems: (res) => (res.data as RecordsEnvelope).records ?? [],
       nextPage: cursorInBody({ cursorPath: ['offset'], cursorParam: 'offset' }),
       maxItems: MAX_PER_POLL,
+      anySize: true,
     });
 
     return records
