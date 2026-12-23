@@ -39,11 +39,10 @@ export const newChannel = defineTrigger({
     const priorKnown = await store.get<string[]>(KNOWN_CHANNELS_KEY);
     const known = new Set(priorKnown ?? []);
     const fresh = channels.filter((channel) => !known.has(channel.id));
-    // Persist the FULL current id set, not an LRU window.
-    await store.set(
-      KNOWN_CHANNELS_KEY,
-      channels.map((channel) => channel.id),
-    );
+    // The FULL id set, never an LRU window; an id stays, so a list that comes back empty once costs nothing.
+    if (priorKnown === undefined || fresh.length > 0) {
+      await store.set(KNOWN_CHANNELS_KEY, [...new Set([...channels.map((channel) => channel.id), ...known])]);
+    }
     // `undefined` marks the first poll (an empty `[]` is a real prior state): baseline only.
     if (priorKnown === undefined) return [];
     return fresh;

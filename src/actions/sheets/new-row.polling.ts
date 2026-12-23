@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { SeenKeys } from '../../core/seen-keys';
 import { defineTrigger } from '../../core/trigger';
 import type { JsonValue } from '../../core/http/types';
 import { shortText } from '../../core/props';
@@ -11,8 +12,8 @@ export const SHEETS_NEW_ROW_TYPE = 'sheets.new_row';
 /** Store key for the set of content hashes already accounted for (baseline + emitted). */
 const SEEN_HASHES_KEY = 'seenRowHashes';
 
-/** Bound on the remembered content hashes — caps store growth on a hot sheet. */
-const SEEN_CAP = 5000;
+/** The content hashes every version up to 0.4.0 cuts the set to. */
+const EARLIER_CAP = 5000;
 
 /** A normalised new-row event — trimmed to the fields a workflow reads. */
 export interface SheetRowEvent {
@@ -74,30 +75,21 @@ export const newRow = defineTrigger({
     const header = values[0] ?? [];
     const dataRows = values.slice(1);
 
-    const seenHashes = await store.get<string[]>(SEEN_HASHES_KEY);
+    const seen = await SeenKeys.load(store, SEEN_HASHES_KEY, EARLIER_CAP);
+    const hashes = dataRows.map((row) => rowHash(row ?? []));
 
     // Self-baseline: first activation records present rows and fires nothing; gated on
     // the watermark so a lost baseline can never emit the whole current window.
-    if (lastPolledAt === undefined || seenHashes === undefined) {
-      const baseline = dataRows.map((row) => rowHash(row ?? []));
-      await store.set(SEEN_HASHES_KEY, baseline.slice(0, SEEN_CAP));
-      return [];
-    }
+    const baseline = lastPolledAt === undefined || !seen.stored || seen.forgotPartOf(hashes);
+    const fresh = new Set(baseline ? [] : hashes.filter((hash) => !seen.has(hash)));
+    await seen.remember(hashes);
 
-    const seenSet = new Set(seenHashes);
     const events: SheetRowEvent[] = [];
-    const newHashes: string[] = [];
-    for (let index = 0; index < dataRows.length; index += 1) {
+    for (const [index, hash] of hashes.entries()) {
+      if (!fresh.delete(hash)) continue;
       const row = dataRows[index] ?? [];
-      const hash = rowHash(row);
-      if (seenSet.has(hash)) continue;
-      seenSet.add(hash);
-      newHashes.push(hash);
       // rowNumber is 1-based; dataRows[0] is worksheet row 2 (row 1 is the header).
       events.push({ rowNumber: index + 2, cells: row, fields: toFields(header, row) });
-    }
-    if (newHashes.length > 0) {
-      await store.set(SEEN_HASHES_KEY, [...newHashes, ...seenHashes].slice(0, SEEN_CAP));
     }
     return events;
   },

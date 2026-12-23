@@ -1,3 +1,4 @@
+import { SeenKeys } from '../../core/seen-keys';
 import { defineTrigger } from '../../core/trigger';
 import type { AuthHandle } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
@@ -193,8 +194,8 @@ export const newRecording = defineTrigger({
     // and emit nothing, so pre-enable sessions never fire.
     if (!lastPolledAt) {
       const existing = await listRecordings(http, auth, lookbackParam(new Date()));
-      const seen = existing.map((m) => m.uuid).filter((u): u is string => typeof u === 'string');
-      if (seen.length > 0) await store.set('seen', seen);
+      const uuids = existing.map((m) => m.uuid).filter((u): u is string => typeof u === 'string');
+      await (await SeenKeys.load(store)).remember(uuids);
       return [];
     }
 
