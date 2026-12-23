@@ -83,12 +83,11 @@ export const newConversation = defineTrigger({
     authorName: 'John Smith',
     authorEmail: 'customer@example.com',
   },
-  cursorInSeconds: true,
-  async *pagesSince({ auth, http, since }): AsyncGenerator<IntercomConversationEvent[]> {
+  async *pagesSince({ auth, http, since, pages }): AsyncGenerator<IntercomConversationEvent[]> {
     const sinceSec = String(Math.floor(since / 1000));
     let startingAfter: string | undefined;
     do {
-      const pagination: Record<string, JsonValue> = { per_page: PER_PAGE };
+      const pagination: Record<string, JsonValue> = { per_page: pages.size(PER_PAGE) };
       if (startingAfter !== undefined) pagination.starting_after = startingAfter;
       const body: Record<string, JsonValue> = {
         // Where Intercom compares dates by day, `>` starts with the next day and `=` is the whole day itself.
@@ -112,6 +111,7 @@ export const newConversation = defineTrigger({
       startingAfter = results.length > 0 ? data.pages?.next?.starting_after : undefined;
     } while (startingAfter);
   },
+  cursor: 's',
   createdAt: (event): number => event.createdAt * 1000,
   dedupeKey: (event): string => event.id,
 });

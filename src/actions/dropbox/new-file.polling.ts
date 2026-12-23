@@ -117,6 +117,7 @@ export const newFile = defineTrigger({
     await store.set(CURSOR_KEY, cursor);
     return entries.filter((entry) => entry['.tag'] === 'file').map(toEvent);
   },
+  createdAt: (event) => Date.parse(event.serverModified ?? ''),
   // Keying on id:rev fires a genuine new revision while suppressing a re-delivery of the same one.
   dedupeKey: (event): string => `${event.id}:${event.rev ?? ''}`,
 });

@@ -56,16 +56,17 @@ async function primedStore(): Promise<MemoryStore> {
 }
 
 describe('mailchimp.new_subscriber polling trigger', () => {
-  it('baselines on the first poll: emits nothing and reads no history (INV-1)', async () => {
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
     const transport = new FakeTransport(() => membersResponse([GRACE, ADA]));
     const store = new MemoryStore();
+    const before = Date.now();
     const { events } = await newSubscriber.runPoll({ auth: stubAuth(transport), props: PROPS, store });
 
-    // No watermark → pure baseline: zero events and NOT a single API call, so
-    // activating never backfills the existing audience.
     expect(events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
-    expect(typeof store.snapshot().lastPolledAt).toBe('string');
+    expect(transport.requests).toHaveLength(1);
+    const since = new URL(transport.requests[0]!.url).searchParams.get('since_timestamp_opt') ?? '';
+    expect(Date.parse(since)).toBeGreaterThanOrEqual(before - 120_000);
+    expect(store.snapshot().seen).toEqual([GRACE.id, ADA.id]);
   });
 
   it('queries the datacenter-scoped members endpoint newest-opt-in first, bounded by opt-in time', async () => {
@@ -80,35 +81,29 @@ describe('mailchimp.new_subscriber polling trigger', () => {
     expect(url).toContain('sort_field=timestamp_opt');
     expect(url).toContain('sort_dir=DESC');
     // Paged read: page size + first-page offset (best-effort DESC ordering only).
-    expect(url).toContain('count=100');
+    expect(url).toContain('count=1000');
+    expect(url).toContain('fields=members.id,members.email_address,');
     expect(url).toContain('offset=0');
     // Bounded server-side to opt-ins since the watermark (minus the 2-min overlap).
     expect(url).toContain('since_timestamp_opt=2026-07-19T23:58:00.000Z');
   });
 
   it('pages the whole window: a burst larger than one page is never truncated', async () => {
-    // 250 opt-ins between polls — far past the old fixed 50-row head window.
-    const all = Array.from({ length: 250 }, (_, i) => member(i));
-    const transport = pagedTransport(all);
-    const { events } = await newSubscriber.runPoll({
-      auth: stubAuth(transport),
-      props: PROPS,
-      store: await primedStore(),
-    });
+    const transport = pagedTransport(Array.from({ length: 2_500 }, (_, i) => member(i)));
+    const store = await primedStore();
+    const { events, more } = await newSubscriber.runPoll({ auth: stubAuth(transport), props: PROPS, store });
 
-    // Every member is emitted (none dropped), across three offset pages.
-    expect(events).toHaveLength(250);
-    expect(new Set(events.map((e) => e.id)).size).toBe(250);
     const offsets = transport.requests.map((r) => Number(new URL(r.url).searchParams.get('offset')));
-    expect(offsets).toEqual([0, 100, 200]);
+    expect(offsets).toEqual([0, 1000, 2000]);
+    expect(events).toHaveLength(100);
+    expect(more).toBe(true);
   });
 
   it('stops paging once the reported total is collected (no over-read)', async () => {
-    const all = Array.from({ length: 100 }, (_, i) => member(i));
-    const transport = pagedTransport(all);
+    const transport = pagedTransport(Array.from({ length: 1_000 }, (_, i) => member(i)));
     await newSubscriber.runPoll({ auth: stubAuth(transport), props: PROPS, store: await primedStore() });
 
-    // total_items === 100 === one full page → the loop stops, no empty 2nd read.
+    // total_items === one full page → the loop stops, no empty 2nd read.
     expect(transport.requests).toHaveLength(1);
   });
 
@@ -121,20 +116,20 @@ describe('mailchimp.new_subscriber polling trigger', () => {
     });
     expect(first.events).toEqual([
       {
-        id: GRACE.id,
-        email: 'grace@example.com',
-        fullName: 'Grace Hopper',
-        status: 'subscribed',
-        optedInAt: '2026-07-18T19:00:00+00:00',
-        mergeFields: { FNAME: 'Grace' },
-      },
-      {
         id: ADA.id,
         email: 'ada@example.com',
         fullName: 'Ada Lovelace',
         status: 'subscribed',
         optedInAt: '2026-07-18T18:17:02+00:00',
         mergeFields: { FNAME: 'Ada', LNAME: 'Lovelace' },
+      },
+      {
+        id: GRACE.id,
+        email: 'grace@example.com',
+        fullName: 'Grace Hopper',
+        status: 'subscribed',
+        optedInAt: '2026-07-18T19:00:00+00:00',
+        mergeFields: { FNAME: 'Grace' },
       },
     ]);
 

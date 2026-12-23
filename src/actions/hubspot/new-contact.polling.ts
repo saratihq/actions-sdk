@@ -66,14 +66,14 @@ export const newContact = defineTrigger({
       createdate: '2024-01-17T19:55:04.281Z',
     },
   },
-  async *pagesSince({ auth, http, since }): AsyncGenerator<HubspotContactEvent[]> {
+  async *pagesSince({ auth, http, since, pages }): AsyncGenerator<HubspotContactEvent[]> {
     let after: string | undefined;
     do {
       const body: Record<string, JsonValue> = {
         filterGroups: [{ filters: [{ propertyName: 'createdate', operator: 'GTE', value: String(since) }] }],
         sorts: [{ propertyName: 'createdate', direction: 'ASCENDING' }],
         properties: CONTACT_PROPERTIES,
-        limit: PAGE_LIMIT,
+        limit: pages.size(PAGE_LIMIT),
       };
       if (after !== undefined) body.after = after;
       const { data } = await http.post<HubspotSearchResponse>(SEARCH_URL, { auth, body });
@@ -82,6 +82,7 @@ export const newContact = defineTrigger({
       after = results.length > 0 ? data.paging?.next?.after : undefined;
     } while (after !== undefined);
   },
+  cursor: 'ms',
   createdAt: (event): number => Date.parse(event.properties.createdate ?? event.createdAt),
   dedupeKey: (event): string => event.id,
 });

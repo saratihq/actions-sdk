@@ -4,6 +4,7 @@ import type { FetchLike } from '../../core/http/types';
 import { type LoopbackServer, startLoopbackServer, withAllowedHosts } from '../../testing/loopback-server';
 import { MemoryStore } from '../../testing/memory-store';
 import { outlookAuth } from './common';
+import { STEP_OUTPUT_ENV } from '../../core/limits';
 import { newEmail } from './new-email.polling';
 
 interface Mail {
@@ -11,6 +12,7 @@ interface Mail {
   received: number;
   visibleAt: number;
   deleted: boolean;
+  preview?: string;
 }
 
 const GRAPH = 'https://graph.microsoft.com';
@@ -55,7 +57,11 @@ describe('outlook.new_email against a live-paging Graph on loopback (controlled 
       res.setHeader('content-type', 'application/json');
       res.end(
         JSON.stringify({
-          value: page.map((m) => ({ id: m.id, receivedDateTime: wholeSecond(m.received) })),
+          value: page.map((m) => ({
+            id: m.id,
+            receivedDateTime: wholeSecond(m.received),
+            bodyPreview: m.preview,
+          })),
           ...(skip + top < listed.length ? { '@odata.nextLink': next.toString() } : {}),
         }),
       );
@@ -102,7 +108,7 @@ describe('outlook.new_email against a live-paging Graph on loopback (controlled 
 
   it('L1: a 1,500-message backlog after a 2 h outage, with 40 delivered messages purged mid-drain, loses nothing', async () => {
     for (let i = 0; i < 1500; i += 1) mail(`m${i}`, at('08:00:01') + Math.floor((i * 7_198_000) / 1500));
-    const polls = [at('08:00:00'), ...everyMinute(at('10:00:00'), 6)];
+    const polls = [at('08:00:00'), ...everyMinute(at('10:00:00'), 17)];
     const store = new MemoryStore();
     const auth = createDirectAuth(
       outlookAuth,
@@ -120,19 +126,40 @@ describe('outlook.new_email against a live-paging Graph on loopback (controlled 
       delivered.push(...events.map((e) => e.id));
     }
     expect(lost(delivered)).toEqual([]);
+    expect(new Set(delivered).size).toBe(delivered.length);
   });
 
   it('L2: a 1,200-message burst in 90 s plus a message visible 85 s after it was received loses nothing', async () => {
     for (let i = 0; i < 1200; i += 1) mail(`b${i}`, at('09:00:05') + Math.floor((i * 90_000) / 1200));
     mail('late', at('09:00:30'), 85_000);
-    expect(lost(await pollAt(everyMinute(at('09:00:00'), 7)))).toEqual([]);
+    expect(lost(await pollAt(everyMinute(at('09:00:00'), 16)))).toEqual([]);
   });
 
   it('L2b: 2-minute polls whose first read fills the window to the live edge, and a message 3.5 s late, lose nothing', async () => {
     for (let i = 0; i < 490; i += 1) mail(`e${i}`, at('09:00:01') + Math.floor((i * 109_000) / 490));
     for (let i = 0; i < 30; i += 1) mail(`t${i}`, at('09:01:58'));
     mail('late', at('09:01:57'), 3_500);
-    const polls = [at('09:00:00'), at('09:02:00'), at('09:04:00'), at('09:06:00'), at('09:08:00')];
+    const polls = Array.from({ length: 9 }, (_, i) => at('09:00:00') + i * 120_000);
     expect(lost(await pollAt(polls))).toEqual([]);
+  });
+
+  it('L3: answers over the size limit are asked for again in smaller pages, and a message over it alone is named by the one before', async () => {
+    const before = process.env[STEP_OUTPUT_ENV];
+    process.env[STEP_OUTPUT_ENV] = '10000'; // an answer may hold four times that
+    try {
+      for (let i = 0; i < 60; i += 1) mail(`m${i}`, at('09:00:05') + i * 500);
+      for (const m of mails) m.preview = 'x'.repeat(2_000);
+      expect(await pollAt(everyMinute(at('09:00:00'), 3))).toEqual(mails.map((m) => m.id));
+      const asked = server.hits.map((h) => new URL(h.url, GRAPH).searchParams.get('$top'));
+      expect(new Set(asked)).toEqual(new Set(['50', '25', '12']));
+
+      mails[20]!.preview = 'x'.repeat(50_000);
+      await expect(pollAt(everyMinute(at('09:00:00'), 2))).rejects.toThrow(
+        /One item is too large for a trigger to read.*right after m19\./,
+      );
+    } finally {
+      if (before === undefined) delete process.env[STEP_OUTPUT_ENV];
+      else process.env[STEP_OUTPUT_ENV] = before;
+    }
   });
 });

@@ -43,9 +43,12 @@ function storeAt(watermark: string): MemoryStore {
 }
 
 describe('calendar.new_event polling trigger', () => {
-  it('self-baselines on the first poll: emits nothing, makes no request, records a watermark', async () => {
-    const transport = new FakeTransport(() => okResponse(EVENTS_PAGE));
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
+    const now = new Date().toISOString();
+    const page = { items: [{ ...EVENTS_PAGE.items[0], id: 'just-made', created: now, updated: now }] };
+    const transport = new FakeTransport(() => okResponse(page));
     const store = new MemoryStore();
+    const before = Date.now();
 
     const { events } = await newEvent.runPoll({
       auth: stubAuth(transport),
@@ -54,8 +57,10 @@ describe('calendar.new_event polling trigger', () => {
     });
 
     expect(events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
-    expect(typeof store.snapshot().lastPolledAt).toBe('string');
+    expect(transport.requests).toHaveLength(1);
+    const updatedMin = new URL(transport.requests[0]!.url).searchParams.get('updatedMin');
+    expect(Date.parse(updatedMin!)).toBeGreaterThanOrEqual(before - 2 * 60 * 1000);
+    expect(store.snapshot().seen).toEqual(['just-made']);
   });
 
   it('transforms a real events.list payload into a normalised event (once a watermark exists)', async () => {

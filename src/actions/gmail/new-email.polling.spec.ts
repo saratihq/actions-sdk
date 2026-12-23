@@ -66,14 +66,21 @@ async function primedStore(): Promise<MemoryStore> {
 }
 
 describe('gmail.new_email polling trigger', () => {
-  it('baselines on the first poll: emits nothing and issues no history read (INV-1)', async () => {
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
     const transport = gmailTransport();
     const store = new MemoryStore();
+    const before = Math.floor(Date.now() / 1000);
     const { events } = await newEmail.runPoll({ auth: stubAuth(transport), props: {}, store });
 
     expect(events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
-    expect(typeof store.snapshot().lastPolledAt).toBe('string');
+    // One list call, from two minutes ago on, and no message is opened.
+    expect(transport.requests).toHaveLength(1);
+    const after = /after:(\d+)/.exec(decodeURIComponent(transport.requests[0]!.url))?.[1];
+    expect(Number(after)).toBeGreaterThanOrEqual(before - 120);
+    expect(store.snapshot().seen).toEqual(['18f1a2b3c4d5e6f7', '18f0999888777666']);
+
+    const next = await newEmail.runPoll({ auth: stubAuth(gmailTransport()), props: {}, store });
+    expect(next.events).toEqual([]);
   });
 
   it('lists then fetches metadata, transforming real payloads into normalised events', async () => {
@@ -84,7 +91,8 @@ describe('gmail.new_email polling trigger', () => {
     });
 
     expect(events).toHaveLength(2);
-    expect(events[0]).toEqual({
+    // Gmail lists the newest first; the older one starts first.
+    expect(events[1]).toEqual({
       id: '18f1a2b3c4d5e6f7',
       threadId: '18f1a2b3c4d5e6f7',
       subject: 'Welcome to the team',
@@ -94,7 +102,7 @@ describe('gmail.new_email polling trigger', () => {
       internalDate: '1784412011000',
       labelIds: ['INBOX', 'UNREAD'],
     });
-    expect(events[1]!.subject).toBe('Standup moved');
+    expect(events[0]!.subject).toBe('Standup moved');
   });
 
   it('defaults the query to in:inbox and requests only header metadata', async () => {
@@ -151,19 +159,16 @@ describe('gmail.new_email polling trigger', () => {
     });
 
     const second = await newEmail.runPoll({ auth: stubAuth(burst), props: {}, store });
-    expect(second.events.map((e) => e.id)).toEqual(['b1', 'b2', 'b3']);
+    expect(second.events.map((e) => e.id)).toEqual(['b3', 'b2', 'b1']);
     expect(decodeURIComponent(burst.requests[0]!.url)).toContain('after:');
     const listCalls = burst.requests.filter((r) => !/\/messages\//.test(r.url));
     expect(listCalls).toHaveLength(2);
   });
 
   it('dedupes by message id and skips re-fetching seen ids on the next poll', async () => {
-    const store = new MemoryStore();
-    const baseline = await newEmail.runPoll({ auth: stubAuth(gmailTransport()), props: {}, store });
-    expect(baseline.events).toEqual([]);
-
+    const store = await primedStore();
     const first = await newEmail.runPoll({ auth: stubAuth(gmailTransport()), props: {}, store });
-    expect(first.events.map((e) => e.id)).toEqual(['18f1a2b3c4d5e6f7', '18f0999888777666']);
+    expect(first.events.map((e) => e.id)).toEqual(['18f0999888777666', '18f1a2b3c4d5e6f7']);
 
     const secondTransport = gmailTransport();
     const second = await newEmail.runPoll({ auth: stubAuth(secondTransport), props: {}, store });

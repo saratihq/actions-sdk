@@ -1,7 +1,9 @@
 import { SeenKeys } from '../../core/seen-keys';
+import { cursorInBody, paginate } from '../../core/http/pagination';
 import { defineTrigger } from '../../core/trigger';
 import type { AuthHandle } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
+import type { Pages } from '../../core/pages';
 import type { PropsSchema } from '../../core/props';
 import { ZOOM_API_BASE, zoomAuth } from './common';
 
@@ -105,25 +107,24 @@ function isFullyProcessed(event: ZoomRecordingEvent): boolean {
   return event.files.length > 0 && event.files.every((f) => f.status === 'completed');
 }
 
-/** Drain every page of `GET /users/me/recordings` from `from`, up to the {@link MAX_PAGES} guard. */
-async function listRecordings(
+/** Every recorded session from `from` on. */
+function listRecordings(
   http: HttpClient,
   auth: AuthHandle,
   from: string,
+  pages: Pages,
 ): Promise<ZoomRecordingMeetingPayload[]> {
-  const collected: ZoomRecordingMeetingPayload[] = [];
-  let pageToken: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const res = await http.get<ZoomRecordingsResponse>(`${ZOOM_API_BASE}/users/me/recordings`, {
-      auth,
-      query: { page_size: PAGE_SIZE, from, ...(pageToken ? { next_page_token: pageToken } : {}) },
-    });
-    collected.push(...(res.data.meetings ?? []));
-    // Zoom returns "" (not a missing field) on the last page.
-    pageToken = res.data.next_page_token || undefined;
-    if (!pageToken) break;
-  }
-  return collected;
+  return paginate({
+    http,
+    auth,
+    url: `${ZOOM_API_BASE}/users/me/recordings`,
+    query: { page_size: pages.size(PAGE_SIZE), from },
+    extractItems: (res) => (res.data as ZoomRecordingsResponse).meetings ?? [],
+    // Zoom returns "" (not a missing field) on the last page, which ends the paging too.
+    nextPage: cursorInBody({ cursorPath: ['next_page_token'], cursorParam: 'next_page_token' }),
+    maxPages: MAX_PAGES * pages.share,
+    anySize: true,
+  });
 }
 
 /** Transform a Zoom meeting-recording payload into the normalised event, or null if unusable. */
@@ -189,22 +190,23 @@ export const newRecording = defineTrigger({
       },
     ],
   },
-  async poll({ auth, http, store, lastPolledAt }): Promise<ZoomRecordingEvent[]> {
+  async poll({ auth, http, store, lastPolledAt, pages }): Promise<ZoomRecordingEvent[]> {
     // Self-baseline: on an empty watermark, record existing uuids into the dedupe set
     // and emit nothing, so pre-enable sessions never fire.
     if (!lastPolledAt) {
-      const existing = await listRecordings(http, auth, lookbackParam(new Date()));
+      const existing = await listRecordings(http, auth, lookbackParam(new Date()), pages);
       const uuids = existing.map((m) => m.uuid).filter((u): u is string => typeof u === 'string');
       await (await SeenKeys.load(store)).remember(uuids);
       return [];
     }
 
-    const meetings = await listRecordings(http, auth, lookbackParam(new Date(lastPolledAt)));
+    const meetings = await listRecordings(http, auth, lookbackParam(new Date(lastPolledAt)), pages);
     return meetings
       .map(toEvent)
       .filter((e): e is ZoomRecordingEvent => e !== null)
       .filter(isFullyProcessed);
   },
+  createdAt: (event) => Date.parse(event.startTime ?? ''),
   /** Each recorded session has a unique meeting-instance UUID — dedupe on it. */
   dedupeKey: (event): string => event.uuid,
 });

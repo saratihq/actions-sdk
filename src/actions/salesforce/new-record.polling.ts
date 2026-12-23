@@ -96,7 +96,7 @@ export const newRecord = defineTrigger({
     },
   },
   lagMs: LAG_MS,
-  async *pagesSince({ auth, props, http, since }): AsyncGenerator<SalesforceRecordEvent[]> {
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<SalesforceRecordEvent[]> {
     const sobject = assertIdentifier(props.sobject, 'object');
     const extra = (props.fields ?? '')
       .split(',')
@@ -107,11 +107,12 @@ export const newRecord = defineTrigger({
     const selectClause = [...new Set(selected)].join(', ');
     const url = `${salesforceBaseUrl(props.instanceUrl, props.apiVersion ?? 'v58.0')}/query`;
 
+    const limit = pages.size(PAGE_LIMIT);
     let after = '';
     for (;;) {
       const soql =
         `SELECT ${selectClause} FROM ${sobject} WHERE CreatedDate >= ${toSoqlLiteral(since)}${after} ` +
-        `ORDER BY CreatedDate ASC, Id ASC LIMIT ${PAGE_LIMIT}`;
+        `ORDER BY CreatedDate ASC, Id ASC LIMIT ${limit}`;
       const res = await http.get<SalesforceQueryResult<SalesforceRecordRow>>(url, {
         auth,
         query: { q: soql },
@@ -121,11 +122,13 @@ export const newRecord = defineTrigger({
 
       const last = records.at(-1);
       const lastMs = Date.parse(last?.CreatedDate ?? '');
-      if (records.length < PAGE_LIMIT || !last?.Id || Number.isNaN(lastMs)) return;
+      if (records.length < limit || !last?.Id || Number.isNaN(lastMs)) return;
       const at = toSoqlLiteral(lastMs);
       after = ` AND (CreatedDate > ${at} OR (CreatedDate = ${at} AND Id > '${assertIdentifier(last.Id, 'record id')}'))`;
     }
   },
+  cursor: 'ms',
+  earlierLagMs: 2_000,
   createdAt: (event): number => Date.parse(event.createdDate),
   dedupeKey: (event): string => event.id,
 });

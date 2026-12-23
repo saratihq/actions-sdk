@@ -12,8 +12,8 @@ export const AIRTABLE_NEW_RECORD_TYPE = 'airtable.new_record';
 
 /** Re-scan overlap (2 min) so a record created mid-poll is never missed; dedupe kills the double. */
 const OVERLAP_MS = 120_000;
-/** Hard cap on records collected per poll — bounds a burst without unbounded paging. */
-const MAX_PER_POLL = 1000;
+/** 25,000 records: as many as one CSV import into Airtable may hold. */
+const MAX_PAGES = 250;
 
 /** A normalised new-record event — trimmed to the fields a workflow reads. */
 export interface AirtableRecordEvent {
@@ -74,36 +74,32 @@ export const newRecord = defineTrigger({
     baseId: 'appXYZ123',
     tableId: 'Tasks',
   },
-  async poll({ auth, props, http, lastPolledAt }): Promise<AirtableRecordEvent[]> {
-    // First activation baselines the watermark rather than backfilling the whole table.
-    if (!lastPolledAt) return [];
-
-    const cutoff = airtableUtc(Date.parse(lastPolledAt) - OVERLAP_MS);
+  async poll({ auth, props, http, lastPolledAt, pages }): Promise<AirtableRecordEvent[]> {
+    const cutoff = airtableUtc((lastPolledAt ? Date.parse(lastPolledAt) : Date.now()) - OVERLAP_MS);
     const records = await paginate<AirtableRecord>({
       http,
       auth,
       url: tableUrl(props.baseId, props.tableId),
       query: {
-        pageSize: 100,
+        pageSize: pages.size(100),
         filterByFormula: `IS_AFTER(CREATED_TIME(), DATETIME_PARSE('${cutoff}', 'YYYY-MM-DD HH:mm:ss'))`,
         ...(props.view ? { view: props.view } : {}),
       },
       extractItems: (res) => (res.data as RecordsEnvelope).records ?? [],
       nextPage: cursorInBody({ cursorPath: ['offset'], cursorParam: 'offset' }),
-      maxItems: MAX_PER_POLL,
+      maxPages: MAX_PAGES * pages.share,
       anySize: true,
     });
 
-    return records
-      .slice()
-      .sort((a, b) => b.createdTime.localeCompare(a.createdTime))
-      .map((record) => ({
-        id: record.id,
-        createdTime: record.createdTime,
-        fields: record.fields,
-        baseId: props.baseId,
-        tableId: props.tableId,
-      }));
+    return records.map((record) => ({
+      id: record.id,
+      createdTime: record.createdTime,
+      fields: record.fields,
+      baseId: props.baseId,
+      tableId: props.tableId,
+    }));
   },
+  startsSilent: true,
+  createdAt: (event) => Date.parse(event.createdTime),
   dedupeKey: (event): string => event.id,
 });

@@ -44,15 +44,18 @@ async function withWatermark(store: MemoryStore): Promise<void> {
 }
 
 describe('outlook.new_email polling trigger', () => {
-  it('self-baselines on the first poll: no HTTP call, empty events, watermark recorded', async () => {
-    const transport = new FakeTransport(() => okResponse({ value: [MESSAGE_LATE_TASKS] }));
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
+    const justCame = { ...MESSAGE_LATE_TASKS, receivedDateTime: new Date().toISOString() };
+    const transport = new FakeTransport(() => okResponse({ value: [justCame] }));
     const store = new MemoryStore();
+    const before = Date.now();
     const { events } = await newEmail.runPoll({ auth: stubAuth(transport), props: {}, store });
 
-    // Activation must never backfill the existing inbox.
     expect(events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
-    expect(store.snapshot().lastPolledAt).toEqual(expect.any(String));
+    expect(transport.requests).toHaveLength(1);
+    const from = /receivedDateTime ge (\S+Z)/.exec(readableQuery(transport.requests[0]!))?.[1] ?? '';
+    expect(Date.parse(from)).toBeGreaterThanOrEqual(before - 120_000);
+    expect(store.snapshot().seen).toEqual([justCame.id]);
   });
 
   it('transforms a real Graph messages payload into a normalised event (post-baseline)', async () => {
@@ -85,7 +88,7 @@ describe('outlook.new_email polling trigger', () => {
 
     const q = readableQuery(transport.requests[0]!);
     expect(transport.requests[0]!.url).toContain('https://graph.microsoft.com/v1.0/me/messages');
-    expect(q).toContain('$orderby=receivedDateTime desc');
+    expect(q).toContain('$orderby=receivedDateTime asc');
     expect(q).toContain('$select=');
     expect(q).toContain('$top=50');
     // `ge`, not a strict `gt` — the boundary/in-flight message must not be skipped.

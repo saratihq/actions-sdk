@@ -6,13 +6,13 @@ import { type JiraIssueEvent, newIssue } from './new-issue.polling';
 const INSTANCE = 'https://acme.atlassian.net';
 
 /** One issue as Jira's `/search/jql` returns it (shape from the REST v3 docs). */
-function issue(id: string, key: string, summary: string) {
+function issue(id: string, key: string, summary: string, created = '2025-01-24T14:32:18.076+0000') {
   return {
     id,
     key,
     fields: {
       summary,
-      created: '2025-01-24T14:32:18.076+0000',
+      created,
       status: { name: 'To Do' },
       issuetype: { name: 'Task' },
       priority: { name: 'High' },
@@ -32,13 +32,20 @@ function jiraTransport(issues: unknown[]): FakeTransport {
   });
 }
 
+/** A store as an earlier poll left it, before the issues below were created. */
+async function primedStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', '2025-01-24T14:00:00.000Z');
+  return store;
+}
+
 describe('jira.new_issue polling trigger', () => {
   it('roots the search at the instance URL and normalises a real issue', async () => {
     const transport = jiraTransport([issue('10042', 'ENG-123', 'Add user authentication')]);
     const result = await newIssue.runPoll({
       auth: stubAuth(transport, 'basic'),
       props: { instanceUrl: INSTANCE, projectKey: 'ENG' },
-      store: new MemoryStore(),
+      store: await primedStore(),
     });
 
     expect(result.events).toEqual<JiraIssueEvent[]>([
@@ -57,30 +64,33 @@ describe('jira.new_issue polling trigger', () => {
 
     const search = transport.requests.find((r) => r.url.includes('/search/jql'))!;
     expect(search.url).toContain('https://acme.atlassian.net/rest/api/3/search/jql');
-    // The project scope + newest-first ordering ride the JQL.
+    // The project scope + oldest-first ordering ride the JQL.
     const jql = decodeURIComponent(new URL(search.url).searchParams.get('jql') ?? '');
     expect(jql).toContain('project = "ENG"');
-    expect(jql).toContain('ORDER BY created DESC');
+    expect(jql).toMatch(/ AND created >= "-\d+m" ORDER BY created ASC$/);
   });
 
   it('emits new issues, then dedupes by id on the next poll', async () => {
-    const store = new MemoryStore();
+    const store = await primedStore();
     const first = await newIssue.runPoll({
-      auth: stubAuth(jiraTransport([issue('2', 'ENG-2', 'two'), issue('1', 'ENG-1', 'one')]), 'basic'),
+      auth: stubAuth(jiraTransport([issue('1', 'ENG-1', 'one'), issue('2', 'ENG-2', 'two')]), 'basic'),
       props: { instanceUrl: INSTANCE },
       store,
     });
-    expect(first.events.map((e) => e.id)).toEqual(['2', '1']);
+    expect(first.events.map((e) => e.id)).toEqual(['1', '2']);
 
     const second = await newIssue.runPoll({
-      auth: stubAuth(jiraTransport([issue('2', 'ENG-2', 'two'), issue('1', 'ENG-1', 'one')]), 'basic'),
+      auth: stubAuth(jiraTransport([issue('1', 'ENG-1', 'one'), issue('2', 'ENG-2', 'two')]), 'basic'),
       props: { instanceUrl: INSTANCE },
       store,
     });
     expect(second.events).toEqual([]);
 
     const third = await newIssue.runPoll({
-      auth: stubAuth(jiraTransport([issue('3', 'ENG-3', 'three'), issue('2', 'ENG-2', 'two')]), 'basic'),
+      auth: stubAuth(
+        jiraTransport([issue('2', 'ENG-2', 'two'), issue('3', 'ENG-3', 'three', new Date().toISOString())]),
+        'basic',
+      ),
       props: { instanceUrl: INSTANCE },
       store,
     });

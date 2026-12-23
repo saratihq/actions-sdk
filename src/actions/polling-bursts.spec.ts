@@ -1,5 +1,6 @@
 import type { NormalizedRequest, NormalizedResponse } from '../core/http/types';
 import type { TriggerStore } from '../core/trigger';
+import { answerTooLarge } from '../core/limits';
 import { FakeTransport, stubAuth } from '../testing/fakes';
 import { MemoryStore } from '../testing/memory-store';
 import { newContact } from './hubspot/new-contact.polling';
@@ -118,7 +119,7 @@ type Answer = (items: Item[], request: NormalizedRequest) => NormalizedResponse;
 
 const SALESFORCE_PROPS = { instanceUrl: 'https://acme.my.salesforce.com', sobject: 'Lead' };
 
-/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in. */
+/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in, `earlierLag` how far back of that it looked. */
 const APPS = [
   {
     name: 'hubspot.new_contact',
@@ -127,6 +128,7 @@ const APPS = [
     answer: hubspot,
     already: 1_000,
     unit: 1,
+    earlierLag: MINUTE,
   },
   {
     name: 'salesforce.new_record',
@@ -135,6 +137,7 @@ const APPS = [
     answer: salesforce,
     already: 200,
     unit: 1,
+    earlierLag: 2 * SECOND,
   },
   {
     name: 'intercom.new_conversation',
@@ -143,6 +146,7 @@ const APPS = [
     answer: intercom(false),
     already: 1_000,
     unit: SECOND,
+    earlierLag: MINUTE,
   },
   {
     name: 'intercom.new_conversation, searching by day',
@@ -151,6 +155,7 @@ const APPS = [
     answer: intercom(true),
     already: 1_000,
     unit: SECOND,
+    earlierLag: MINUTE,
   },
 ] satisfies {
   name: string;
@@ -159,6 +164,7 @@ const APPS = [
   answer: Answer;
   already: number;
   unit: number;
+  earlierLag: number;
 }[];
 
 const spread = (name: string, count: number, from: number, over: number): Item[] =>
@@ -167,98 +173,175 @@ const spread = (name: string, count: number, from: number, over: number): Item[]
     at: from + Math.floor((i * over) / count),
   }));
 
-describe.each(APPS)('$name — after a burst or a break', ({ trigger, props, answer, already, unit }) => {
-  beforeEach(() => {
-    jest.useFakeTimers({ now: START, doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick'] });
-  });
-  afterEach(() => jest.useRealTimers());
+describe.each(APPS)(
+  '$name — after a burst or a break',
+  ({ trigger, props, answer, already, unit, earlierLag }) => {
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: START,
+        doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick'],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
 
-  function watch(items: Item[], store: TriggerStore = new MemoryStore()) {
-    const transport = new FakeTransport((request) => answer(items, request));
-    const started: string[][] = [];
-    const check = async (): Promise<string[]> => {
-      const { events } = await trigger.runPoll({ auth: stubAuth(transport), props, store });
-      const ids = events.map((event) => event.id);
-      started.push(ids);
-      return ids;
-    };
-    const checks = async (count: number): Promise<void> => {
-      for (let i = 0; i < count; i += 1) {
-        jest.setSystemTime(Date.now() + MINUTE);
-        await check();
-      }
-    };
-    return { items, transport, started, check, checks };
-  }
+    function watch(items: Item[], store: TriggerStore = new MemoryStore()) {
+      let mostPerPage = Infinity;
+      const transport = new FakeTransport((request) => {
+        const response = answer(items, request);
+        const text = JSON.stringify(response.data);
+        if (items.filter(({ id }) => text.includes(id)).length > mostPerPage) {
+          throw answerTooLarge('http_error', 'the app answered with more than 16 MB');
+        }
+        return response;
+      });
+      const limitPagesTo = (most: number): void => void (mostPerPage = most);
+      const started: string[][] = [];
+      const check = async (): Promise<string[]> => {
+        const { events } = await trigger.runPoll({ auth: stubAuth(transport), props, store });
+        const ids = events.map((event) => event.id);
+        started.push(ids);
+        return ids;
+      };
+      const checks = async (count: number): Promise<void> => {
+        for (let i = 0; i < count; i += 1) {
+          jest.setSystemTime(Date.now() + MINUTE);
+          await check();
+        }
+      };
+      return { items, transport, started, check, checks, limitPagesTo };
+    }
 
-  const inOrder = (items: Item[]): string[] => [...items].sort((a, b) => a.at - b.at).map((item) => item.id);
+    const inOrder = (items: Item[]): string[] =>
+      [...items].sort((a, b) => a.at - b.at).map((item) => item.id);
 
-  it('starts a run for every item of an import, and for what comes after it', async () => {
-    const app = watch([]);
-    await app.check();
-    app.items.push(...spread('import', 1_500, START + 20 * SECOND, 900));
-    await app.checks(20);
-    expect(app.started.flat().sort()).toEqual(app.items.map((item) => item.id).sort());
-    expect(Math.max(...app.started.map((ids) => ids.length))).toBe(100);
+    it('starts a run for every item of an import, and for what comes after it', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('import', 1_500, START + 20 * SECOND, 900));
+      await app.checks(20);
+      expect(app.started.flat().sort()).toEqual(app.items.map((item) => item.id).sort());
+      expect(Math.max(...app.started.map((ids) => ids.length))).toBe(100);
 
-    app.items.push({ id: 'later', at: Date.now() + 10 * SECOND });
-    await app.checks(1);
-    expect(app.started.at(-1)).toEqual(['later']);
-  });
+      app.items.push({ id: 'later', at: Date.now() + 10 * SECOND });
+      await app.checks(1);
+      expect(app.started.at(-1)).toEqual(['later']);
+    });
 
-  it('catches up after a week off, oldest first, while new items join the end', async () => {
-    const app = watch([]);
-    await app.check();
-    app.items.push(...spread('away', 1_200, START + HOUR, 7 * DAY - 2 * HOUR));
-    jest.setSystemTime(START + 7 * DAY);
-    app.items.push(...spread('new', 30, START + 7 * DAY + 5 * SECOND, 15 * MINUTE));
-    await app.checks(20);
-    expect(app.started.flat()).toEqual(inOrder(app.items));
-    expect(app.started[1]).toHaveLength(100);
-  });
+    it('catches up after a week off, oldest first, while new items join the end', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('away', 1_200, START + HOUR, 7 * DAY - 2 * HOUR));
+      jest.setSystemTime(START + 7 * DAY);
+      app.items.push(...spread('new', 30, START + 7 * DAY + 5 * SECOND, 15 * MINUTE));
+      await app.checks(20);
+      expect(app.started.flat()).toEqual(inOrder(app.items));
+      expect(app.started[1]).toHaveLength(100);
+    });
 
-  it('starts nothing twice, and nothing from before it was switched on', async () => {
-    const app = watch([
-      ...spread('old', 300, START - 30 * DAY, 29 * DAY),
-      ...spread('just', 5, START - 30 * SECOND, 25 * SECOND),
-    ]);
-    await app.check();
-    await app.checks(3);
-    expect(app.started.flat()).toEqual([]);
-    app.items.push({ id: 'first', at: Date.now() + SECOND });
-    await app.checks(3);
-    expect(app.started.flat()).toEqual(['first']);
-  });
+    it('starts nothing twice, and nothing from before it was switched on', async () => {
+      const app = watch([
+        ...spread('old', 300, START - 30 * DAY, 29 * DAY),
+        ...spread('just', 5, START - 30 * SECOND, 25 * SECOND),
+      ]);
+      await app.check();
+      await app.checks(3);
+      expect(app.started.flat()).toEqual([]);
+      app.items.push({ id: 'first', at: Date.now() + SECOND });
+      await app.checks(3);
+      expect(app.started.flat()).toEqual(['first']);
+    });
 
-  it('finds an item its app lists 40 seconds late, after newer ones', async () => {
-    const app = watch([]);
-    await app.check();
-    app.items.push(
-      { id: 'late', at: START + 30 * SECOND, shownAt: START + 70 * SECOND },
-      { id: 'prompt', at: START + 50 * SECOND },
-    );
-    await app.checks(2);
-    expect(app.started).toEqual([[], ['prompt'], ['late']]);
-  });
+    it('finds an item its app lists 40 seconds late, after newer ones', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(
+        { id: 'late', at: START + 30 * SECOND, shownAt: START + 70 * SECOND },
+        { id: 'prompt', at: START + 50 * SECOND },
+      );
+      await app.checks(2);
+      expect(app.started).toEqual([[], ['prompt'], ['late']]);
+    });
 
-  it('goes on from the memory an earlier version left, and saves its place so that one can go on from it', async () => {
-    const old = spread('old', 400, START - 30 * DAY, 29 * DAY);
-    const imported = spread('import', 1_500, START - HOUR, 900);
-    const known = imported.slice(0, already);
-    const at = Math.floor((known.at(-1)?.at ?? 0) / unit);
-    const store = new MemoryStore();
-    await store.set('cursor', at);
-    await store.set('lastPolledAt', new Date(START - MINUTE).toISOString());
-    await store.set(
-      'seen',
-      known.map((item) => item.id),
-    );
-    const app = watch([...old, ...imported], store);
-    await app.checks(20);
-    expect(app.started.flat().sort()).toEqual(imported.slice(already).map((item) => item.id));
+    it('goes on from the memory an earlier version left, and saves its place so that one can go on from it', async () => {
+      const old = spread('old', 400, START - 30 * DAY, 29 * DAY);
+      const imported = spread('import', 1_500, START - HOUR, 900);
+      const known = imported.slice(0, already);
+      const at = Math.floor((known.at(-1)?.at ?? 0) / unit);
+      const store = new MemoryStore();
+      await store.set('cursor', at);
+      await store.set('lastPolledAt', new Date(START - MINUTE).toISOString());
+      await store.set(
+        'seen',
+        known.map((item) => item.id),
+      );
+      const app = watch([...old, ...imported], store);
+      await app.checks(20);
+      expect(app.started.flat().sort()).toEqual(imported.slice(already).map((item) => item.id));
 
-    const cursor = (await store.get<number>('cursor')) ?? 0;
-    expect(cursor).toBeGreaterThanOrEqual(at);
-    expect(cursor * unit).toBeLessThanOrEqual(START);
-  });
-});
+      const cursor = (await store.get<number>('cursor')) ?? 0;
+      expect(cursor).toBeGreaterThanOrEqual(at);
+      expect(cursor * unit).toBeLessThanOrEqual(START);
+    });
+    it('finds an item its app lists late in the middle of a burst', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('burst', 250, START + 5 * SECOND, 50 * SECOND));
+      app.items.push({ id: 'late', at: START + 10 * SECOND, shownAt: START + 65 * SECOND });
+      await app.checks(4);
+      expect(app.started.flat().sort()).toEqual(inOrder(app.items).sort());
+    });
+
+    it('starts nothing twice when the update comes while an earlier version is part of the way through a long import', async () => {
+      const imported = spread('import', 5_000, START - HOUR, 5 * MINUTE);
+      const done = imported.slice(0, 3_000);
+      const store = new MemoryStore();
+      await store.set('cursor', Math.floor((done.at(-1)?.at ?? 0) / unit));
+      await store.set('lastPolledAt', new Date(START - MINUTE).toISOString());
+      // What 0.4.2 is sure to know: the items its last check read, back to `earlierLag` before its place.
+      const remembered = done.filter((item) => item.at >= (done.at(-1)?.at ?? 0) - earlierLag - SECOND);
+      await store.set('seen', remembered.map((item) => item.id).reverse());
+      const app = watch(imported, store);
+      await app.checks(25);
+      expect(app.started.flat().sort()).toEqual(imported.slice(3_000).map((item) => item.id));
+    });
+
+    it('asks for smaller pages when an answer is too large to read', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('large', 150, START + 5 * SECOND, 40 * SECOND));
+      app.limitPagesTo(20);
+      await app.checks(3);
+      expect(app.started.flat()).toEqual(inOrder(app.items));
+    });
+
+    it('reads on with pages of one item, however many it knows already', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('known', 150, START + 5 * SECOND, 40 * SECOND));
+      await app.checks(2);
+      app.items.push(...spread('large', 5, Date.now() + SECOND, 10 * SECOND));
+      app.limitPagesTo(1);
+      await app.checks(1);
+      expect(app.started.flat()).toEqual(inOrder(app.items));
+    });
+
+    it('names the item before the one that is too large by itself', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push({ id: 'small', at: START + 5 * SECOND });
+      await app.checks(1);
+      app.items.push({ id: 'huge', at: START + 70 * SECOND });
+      app.limitPagesTo(1);
+      const { transport } = app;
+      const send = transport.send.bind(transport);
+      transport.send = async (request) => {
+        const response = await send(request);
+        if (JSON.stringify(response.data).includes('huge')) throw answerTooLarge('http_error', 'too large');
+        return response;
+      };
+      await expect(app.checks(1)).rejects.toThrow(
+        "One item is too large for a trigger to read, and it can't get past it. It comes right after small.",
+      );
+    });
+  },
+);

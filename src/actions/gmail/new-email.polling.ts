@@ -1,4 +1,4 @@
-import { SeenKeys } from '../../core/seen-keys';
+import { cursorInBody, paginate } from '../../core/http/pagination';
 import { defineTrigger } from '../../core/trigger';
 import { dropdown, shortText } from '../../core/props';
 import { GMAIL_API_BASE, gmailAuth, labelOptions } from './common';
@@ -10,8 +10,10 @@ import { GMAIL_API_BASE, gmailAuth, labelOptions } from './common';
 
 export const GMAIL_NEW_EMAIL_TYPE = 'gmail.new_email';
 
-/** Page size for the list call — the window is paged in full via `nextPageToken`. */
-const MAX_RESULTS = 25;
+/** Page size for the list call, the most Gmail gives: it holds ids only. */
+const MAX_RESULTS = 500;
+/** Runaway guard on `nextPageToken` paging. */
+const MAX_PAGES = 200;
 /** Default search when the author gives none — the inbox. */
 const DEFAULT_QUERY = 'in:inbox';
 /** Subtracted from the watermark before it becomes the `after:` bound; id-dedupe absorbs the re-list. */
@@ -115,44 +117,41 @@ export const newEmail = defineTrigger({
     internalDate: '1784412011000',
     labelIds: ['INBOX', 'UNREAD'],
   },
-  async poll({ auth, props: p, http, store, lastPolledAt }): Promise<GmailNewEmailEvent[]> {
-    // First-poll baseline: with no watermark, never backfill the mailbox — a failed enable() seed
-    // leaves no watermark, so this same baseline runs and a history fan-out stays impossible.
-    if (!lastPolledAt) return [];
-
+  async poll({ auth, props: p, http, lastPolledAt, pages }): Promise<GmailNewEmailEvent[]> {
     const base = p.query && p.query.trim() !== '' ? p.query : DEFAULT_QUERY;
-    // Bound by `after:` so a burst larger than one page is paged in full, not truncated to the head window.
-    const q = `${base} after:${afterEpochSeconds(lastPolledAt)}`;
-
-    // Skip ids the SDK already emitted; this reads the same set `dedupeKey` populates.
-    const seen = await SeenKeys.load(store);
-    const events: GmailNewEmailEvent[] = [];
-    let pageToken: string | undefined;
-    do {
-      const list = await http.get<GmailListResponse>(`${GMAIL_API_BASE}/messages`, {
-        auth,
-        query: { q, maxResults: MAX_RESULTS, labelIds: p.label, ...(pageToken ? { pageToken } : {}) },
-      });
-      for (const ref of list.data.messages ?? []) {
-        if (seen.has(ref.id)) continue;
-        const res = await http.get<GmailMetadataMessage>(
-          `${GMAIL_API_BASE}/messages/${encodeURIComponent(ref.id)}`,
-          { auth, query: { format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date'] } },
-        );
-        events.push(toEvent(res.data, ref.id));
-      }
-      // Page the whole (`after:`-bounded) window so a multi-page burst is complete.
-      pageToken = list.data.nextPageToken;
-    } while (pageToken);
-    return events;
+    const refs = await paginate<GmailListRef>({
+      http,
+      auth,
+      url: `${GMAIL_API_BASE}/messages`,
+      // Bound by `after:` so a burst larger than one page is paged in full, not truncated to the head window.
+      query: {
+        q: `${base} after:${afterEpochSeconds(lastPolledAt)}`,
+        maxResults: pages.size(MAX_RESULTS),
+        labelIds: p.label,
+      },
+      extractItems: (res) => (res.data as GmailListResponse).messages ?? [],
+      nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
+      maxPages: MAX_PAGES * pages.share,
+      anySize: true,
+    });
+    return refs.map(({ id }) => ({ id, labelIds: [] }));
+  },
+  startsSilent: true,
+  newestFirst: true,
+  async load({ auth, http }, { id }): Promise<GmailNewEmailEvent> {
+    const { data } = await http.get<GmailMetadataMessage>(
+      `${GMAIL_API_BASE}/messages/${encodeURIComponent(id)}`,
+      { auth, query: { format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date'] } },
+    );
+    return toEvent(data, id);
   },
   /** Dedupe on the immutable Gmail message id. */
   dedupeKey: (event): string => event.id,
 });
 
 /** The Gmail `after:` epoch-seconds bound: the last-poll instant, less the overlap margin. */
-function afterEpochSeconds(lastPolledAt: string): number {
-  const ms = new Date(lastPolledAt).getTime();
+function afterEpochSeconds(lastPolledAt?: string): number {
+  const ms = Date.parse(lastPolledAt ?? '');
   const base = Number.isNaN(ms) ? Date.now() : ms;
   return Math.floor(base / 1000) - OVERLAP_SECONDS;
 }

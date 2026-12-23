@@ -6,10 +6,10 @@ import { GRAPH_ME_BASE, MESSAGE_SELECT, type OutlookMessage, outlookAuth } from 
 /** Polling trigger — fires once per new message in the connected Outlook mailbox, deduped by message id. */
 export const OUTLOOK_NEW_EMAIL_TYPE = 'outlook.new_email';
 
-/** Page size for the list call — the window is paged in full via `@odata.nextLink`. */
+/** Page size for the list call. */
 const TOP = 50;
 /** Overlap on the watermark so a boundary message is never skipped; id-dedupe suppresses the re-list. */
-const OVERLAP_SECONDS = 120;
+const OVERLAP_MS = 120_000;
 
 /** A normalised "new email" event — trimmed to the fields workflows use. */
 export interface OutlookNewEmailEvent {
@@ -78,43 +78,28 @@ export const newEmail = defineTrigger({
     conversationId: 'AAQkAGUAAAwTW09AAA=',
     to: ['me@example.com'],
   },
-  async poll({ auth, http, lastPolledAt }): Promise<OutlookNewEmailEvent[]> {
-    // First poll ever: baseline the watermark and emit nothing, so the existing mailbox isn't backfilled.
-    if (!lastPolledAt) return [];
-
-    // $filter and $orderby must share receivedDateTime in the same order, or Graph 400s with InefficientFilter.
-    const events: OutlookNewEmailEvent[] = [];
+  async *pagesSince({ auth, http, since, pages }): AsyncGenerator<OutlookNewEmailEvent[]> {
     // Only the first page carries a query; later pages ride @odata.nextLink verbatim.
     let url: string | undefined = `${GRAPH_ME_BASE}/messages`;
+    // $filter and $orderby must share receivedDateTime in the same order, or Graph 400s with InefficientFilter.
     let query: Record<string, string | number> | undefined = {
       $select: MESSAGE_SELECT,
-      $orderby: 'receivedDateTime desc',
-      $top: TOP,
-      $filter: `receivedDateTime ge ${sinceWithOverlap(lastPolledAt)}`,
+      $orderby: 'receivedDateTime asc',
+      $top: pages.size(TOP),
+      $filter: `receivedDateTime ge ${new Date(since).toISOString()}`,
     };
-    // Page the watermark-bounded window to exhaustion so a burst larger than one page isn't truncated.
     while (url) {
       const res: HttpResponse<MessagesListResponse> = await http.get<MessagesListResponse>(url, {
         auth,
         ...(query ? { query } : {}),
       });
-      for (const message of res.data.value ?? []) {
-        const event = toEvent(message);
-        if (event) events.push(event);
-      }
-      const next = res.data['@odata.nextLink'];
-      url = typeof next === 'string' && next.length > 0 ? next : undefined;
+      yield (res.data.value ?? []).map(toEvent).filter((event) => event !== null);
+      url = res.data['@odata.nextLink'] || undefined;
       query = undefined;
     }
-    return events;
   },
+  createdAt: (event) => Date.parse(event.receivedDateTime ?? ''),
+  lagMs: OVERLAP_MS,
   /** Dedupe on the immutable message id. */
   dedupeKey: (event): string => event.id,
 });
-
-/** The `receivedDateTime ge` lower bound: the last-poll instant less the overlap, as ISO 8601 UTC. */
-function sinceWithOverlap(lastPolledAt: string): string {
-  const ms = new Date(lastPolledAt).getTime();
-  const base = Number.isNaN(ms) ? Date.now() : ms;
-  return new Date(base - OVERLAP_SECONDS * 1000).toISOString();
-}

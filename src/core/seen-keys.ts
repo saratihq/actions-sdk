@@ -67,6 +67,18 @@ export class SeenKeys {
     return this.keys.has(this.packed ? pack(key) : key);
   }
 
+  /** Where in `list` each key stands for the first time that isn't remembered yet. */
+  firstUnseen(list: string[]): number[] {
+    const taken = new Set<string>();
+    const found: number[] = [];
+    for (const [index, key] of list.entries()) {
+      if (taken.has(key) || this.has(key)) continue;
+      taken.add(key);
+      found.push(index);
+    }
+    return found;
+  }
+
   /** Whether an earlier version forgot part of a list as long as `list`, so what is missing here may be old. */
   forgotPartOf(list: string[]): boolean {
     return !this.whole && list.length > this.plainRoom;
