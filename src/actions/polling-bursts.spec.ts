@@ -119,7 +119,7 @@ type Answer = (items: Item[], request: NormalizedRequest) => NormalizedResponse;
 
 const SALESFORCE_PROPS = { instanceUrl: 'https://acme.my.salesforce.com', sobject: 'Lead' };
 
-/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in, `earlierLag` how far back of that it looked. */
+/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in, `earlierLag` how far back of that it looked, `lag` how late the app may list an item, `quiet` how many requests a check takes once 702 items of one day are read. */
 const APPS = [
   {
     name: 'hubspot.new_contact',
@@ -129,6 +129,8 @@ const APPS = [
     already: 1_000,
     unit: 1,
     earlierLag: MINUTE,
+    lag: MINUTE,
+    quiet: 1,
   },
   {
     name: 'salesforce.new_record',
@@ -138,6 +140,8 @@ const APPS = [
     already: 200,
     unit: 1,
     earlierLag: 2 * SECOND,
+    lag: 5 * MINUTE,
+    quiet: 1,
   },
   {
     name: 'intercom.new_conversation',
@@ -147,6 +151,8 @@ const APPS = [
     already: 1_000,
     unit: SECOND,
     earlierLag: MINUTE,
+    lag: MINUTE,
+    quiet: 1,
   },
   {
     name: 'intercom.new_conversation, searching by day',
@@ -156,6 +162,8 @@ const APPS = [
     already: 1_000,
     unit: SECOND,
     earlierLag: MINUTE,
+    lag: MINUTE,
+    quiet: 8,
   },
 ] satisfies {
   name: string;
@@ -165,6 +173,8 @@ const APPS = [
   already: number;
   unit: number;
   earlierLag: number;
+  lag: number;
+  quiet: number;
 }[];
 
 const spread = (name: string, count: number, from: number, over: number): Item[] =>
@@ -175,7 +185,7 @@ const spread = (name: string, count: number, from: number, over: number): Item[]
 
 describe.each(APPS)(
   '$name — after a burst or a break',
-  ({ trigger, props, answer, already, unit, earlierLag }) => {
+  ({ trigger, props, answer, already, unit, earlierLag, lag, quiet }) => {
     beforeEach(() => {
       jest.useFakeTimers({
         now: START,
@@ -282,6 +292,32 @@ describe.each(APPS)(
       expect(cursor).toBeGreaterThanOrEqual(at);
       expect(cursor * unit).toBeLessThanOrEqual(START);
     });
+
+    it('reads the end of a burst again only for as long as an item of it can still be listed late', async () => {
+      const app = watch([]);
+      await app.check();
+      app.items.push(...spread('burst', 200, START + 5 * SECOND, 40 * SECOND));
+      const end = START + 50 * SECOND;
+      app.items.push(...spread('end', 250, end, 1));
+      await app.checks(4);
+      app.items.push({ id: 'last', at: Date.now() + 10 * SECOND });
+      app.items.push({ id: 'late', at: Date.now() + 10 * SECOND, shownAt: Date.now() + 65 * SECOND });
+      for (const wait of [20, 40, 20]) {
+        jest.setSystemTime(Date.now() + wait * SECOND);
+        await app.check();
+      }
+      expect(app.started.flat().sort()).toEqual(inOrder(app.items).sort());
+
+      app.items.push(...spread('more', 250, Date.now() + SECOND, 1));
+      await app.checks(4 + lag / MINUTE);
+      const asked = app.transport.requests.length;
+      await app.checks(10);
+      expect(app.transport.requests.length - asked).toBe(10 * quiet);
+      app.items.push({ id: 'next', at: Date.now() + SECOND });
+      await app.checks(1);
+      expect(app.started.at(-1)).toEqual(['next']);
+    });
+
     it('finds an item its app lists late in the middle of a burst', async () => {
       const app = watch([]);
       await app.check();

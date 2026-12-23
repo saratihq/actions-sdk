@@ -23,6 +23,8 @@ export interface PollRead<TItem> {
 interface Known {
   place: number;
   from: number;
+  /** When a poll first stood there, by this side's clock. */
+  reached: number;
 }
 
 /** Reads on from where the last poll stopped; the first one only remembers what is there. */
@@ -40,7 +42,8 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
   const place = cursor === undefined ? lastPoll : cursor * unit;
   const known = await store.get<Known>('known');
   // Another version moved on since: its memory reaches back no further than it looked.
-  const from = known?.place === place ? known.from : place - (def.earlierLagMs ?? lag);
+  const standing = known?.place === place ? known : undefined;
+  const from = standing ? standing.from : place - (def.earlierLagMs ?? lag);
   const since = Math.max(0, place - lag, from);
 
   const seen = await SeenKeys.load(store);
@@ -85,7 +88,10 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
     });
   }
   await seen.remember([...read]);
-  await store.set('known', { place: next, from: readUpTo } satisfies Known);
+  const reached = standing && next === place ? standing.reached : startedAt;
+  // By now this poll has read all there will ever be of that second: the end of a burst isn't read again until something follows it.
+  const settled = !more && startedAt - reached >= lag;
+  await store.set('known', { place: next, from: settled ? next + 1000 : readUpTo, reached } satisfies Known);
   if (def.cursor) await store.set('cursor', next / unit);
   return { events, more, ...(def.cursor ? {} : { place: next }) };
 }
