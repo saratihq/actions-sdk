@@ -48,7 +48,8 @@ export class SeenKeys {
       return new SeenKeys(store, name, plainRoom, unpack(value), true, true, true);
     }
     const keys = new Set(value);
-    const whole = keys.delete(WHOLE) || keys.size < plainRoom;
+    // By length, repeats included, as an earlier version cut it.
+    const whole = keys.delete(WHOLE) || (value?.length ?? 0) < plainRoom;
     return new SeenKeys(store, name, plainRoom, keys, false, whole, value !== undefined);
   }
 
@@ -58,7 +59,7 @@ export class SeenKeys {
 
   /** Whether an earlier version forgot part of a list as long as `list`, so what is missing here may be old. */
   forgotPartOf(list: string[]): boolean {
-    return !this.whole && new Set(list).size > this.plainRoom;
+    return !this.whole && list.length > this.plainRoom;
   }
 
   /** Remembers every key of `list` and keeps the earlier ones, so a list that comes back empty or cut short costs nothing. Written only when it changes. */

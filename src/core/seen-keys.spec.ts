@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { newItem as httpItem } from '../actions/http/new-item.polling';
 import { newItem as rssItem } from '../actions/rss/new-item.polling';
 import { newRow } from '../actions/sheets/new-row.polling';
@@ -21,7 +23,7 @@ class CountingStore extends MemoryStore {
 /** One check of a list by every version up to 0.4.0. */
 function earlierCheck(seen: string[], list: string[], cap: number): { fresh: string[]; seen: string[] } {
   const known = new Set(seen);
-  const fresh = list.filter((key) => !known.has(key));
+  const fresh = [...new Set(list)].filter((key) => !known.has(key));
   return { fresh, seen: [...fresh, ...seen].slice(0, cap) };
 }
 
@@ -167,6 +169,71 @@ describe.each(LISTS)('$name over a long list', ({ cap, key, poll }) => {
     const value = (await long.get<string[]>(key))!;
     expect(() => new Set(value)).toThrow(TypeError);
     expect(() => [...value]).toThrow(TypeError);
+  });
+});
+
+describe('sheets.new_row with blank and repeated rows', () => {
+  const cap = 5000;
+  const key = 'seenRowHashes';
+  type Row = string[];
+  const rows = (count: number, row: (i: number) => Row): Row[] =>
+    Array.from({ length: count }, (_, i) => row(i));
+  const keysOf = (list: Row[]): string[] =>
+    list.map((cells) => createHash('sha256').update(JSON.stringify(cells)).digest('hex').slice(0, 32));
+
+  async function poll(list: Row[], store: MemoryStore): Promise<Row[]> {
+    const auth = answer({ values: [['Name'], ...list] });
+    const { events } = await newRow.runPoll({ auth, props: { spreadsheetId: 's', range: 'Sheet1' }, store });
+    return events.map((event) => event.cells as Row);
+  }
+
+  /** What every version up to 0.4.0 leaves when it is set up on `list` and then checks it `checks` times. */
+  function earlierSetup(list: Row[], checks: number): string[] {
+    let seen = keysOf(list).slice(0, cap);
+    for (let check = 0; check < checks; check += 1) seen = earlierCheck(seen, keysOf(list), cap).seen;
+    return seen;
+  }
+
+  describe.each<[string, Row[]]>([
+    ['6,000 rows, every fifth blank', rows(6000, (i) => (i % 5 === 4 ? [] : [`r${i}`]))],
+    ['5,300 rows, 400 of them repeats', rows(5300, (i) => [`r${i < 400 ? 0 : i}`])],
+    ['12,000 rows, 4,000 different', rows(12_000, (i) => [`r${Math.floor(i / 3)}`])],
+    ['6,000 different rows', rows(6000, (i) => [`r${i}`])],
+  ])('%s', (_shape, list) => {
+    it.each([0, 1, 3])('starts nothing old at the update, %i checks after the set up', async (checks) => {
+      const store = new MemoryStore();
+      await store.set(key, earlierSetup(list, checks));
+      await store.set('lastPolledAt', '2026-12-01T00:00:00.000Z');
+      expect(await poll(list, store)).toEqual([]);
+      expect(await poll([...list, ['new']], store)).toEqual([['new']]);
+      expect(await poll([...list, ['new']], store)).toEqual([]);
+    });
+
+    it('starts nothing old when it goes back to an earlier version and forward again', async () => {
+      const store = new MemoryStore();
+      await poll(list, store);
+      const own = (await store.get<string[]>(key))!;
+      const grown = [...list, ['while back']];
+      if (Array.isArray(own)) {
+        const back = earlierCheck(own, keysOf(grown), cap);
+        expect(back.fresh).toEqual(keysOf([['while back']]));
+        await store.set(key, back.seen);
+      } else {
+        expect(() => new Set(own)).toThrow(TypeError);
+        await store.set(key, earlierSetup(grown, 0));
+      }
+      expect(await poll(grown, store)).toEqual([]);
+      expect(await poll([...grown, ['new']], store)).toEqual([['new']]);
+    });
+
+    it('starts nothing old when an earlier version it went back to was set up again', async () => {
+      const store = new MemoryStore();
+      await store.set(key, earlierSetup(list, 0));
+      await store.set('lastPolledAt', '2026-12-01T00:00:00.000Z');
+      await poll(list, store);
+      await store.set(key, earlierSetup(list, 2));
+      expect(await poll(list, store)).toEqual([]);
+    });
   });
 });
 
