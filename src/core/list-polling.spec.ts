@@ -97,6 +97,35 @@ it('gives everything a list holds at the first poll, which a consumer drops, and
   expect((await trigger.runPoll({ auth: answer({}), props: {}, store })).events).toEqual([]);
 });
 
+it('starts nothing for an item that turns out not to count once it is opened, and opens it only once', async () => {
+  const opened: string[] = [];
+  const trigger = defineTrigger({
+    type: 'demo.opened_item',
+    strategy: 'polling',
+    name: 'Item',
+    description: 'Demo.',
+    auth: { type: 'none' },
+    props: {},
+    poll: () => Promise.resolve(ids('item', 250)),
+    load: (_ctx, item) => {
+      opened.push(item);
+      return Promise.resolve(opened.length % 2 ? item : null);
+    },
+    dedupeKey: (item: string) => item,
+  });
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', new Date().toISOString());
+  const checks = [];
+  for (let i = 0; i < 4; i += 1) checks.push(await trigger.runPoll({ auth: answer({}), props: {}, store }));
+  expect(checks.map(({ events, more }) => [events.length, more])).toEqual([
+    [50, true],
+    [50, true],
+    [25, false],
+    [0, false],
+  ]);
+  expect(opened).toEqual(ids('item', 250));
+});
+
 describe('an app that lists more than a poll reads', () => {
   let listed: string[] = [];
   let cutAfter: number | undefined;

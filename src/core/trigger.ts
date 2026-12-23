@@ -61,8 +61,8 @@ export interface ListTriggerDefinition<TProps extends PropsSchema, TItem> extend
   newestFirst?: boolean;
   /** Runs before each `poll`, to learn what a list that `poll` reads only in part already holds. What it saves is kept at once. */
   learn?(ctx: PollingContext<TProps>): Promise<void>;
-  /** Fills in an item that is returned, for a list that gives little more than ids. */
-  load?(ctx: PollingContext<TProps>, item: TItem): Promise<TItem>;
+  /** Fills in an item that is returned, for a list that gives little more than ids; `null` starts nothing for it. */
+  load?(ctx: PollingContext<TProps>, item: TItem): Promise<TItem | null>;
   /** Fetch every candidate since `lastPolledAt`; dedup happens in the SDK. What it saves in the store is kept once all of them were returned. */
   poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
 }

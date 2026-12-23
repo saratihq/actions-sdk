@@ -67,6 +67,26 @@ function header(headers: GmailHeader[] | undefined, name: string): string | unde
   return headers?.find((h) => (h.name ?? '').toLowerCase() === lower)?.value;
 }
 
+/** The addresses of a header line, in lower case. */
+const addresses = (line = ''): string[] =>
+  line
+    .toLowerCase()
+    .split(',')
+    .map((one) =>
+      one
+        .slice(one.lastIndexOf('<') + 1)
+        .replace('>', '')
+        .trim(),
+    )
+    .filter((address) => address.includes('@'));
+
+/** Whether the message was sent to others only: one sent to yourself is in the inbox too, or names your address again. */
+function onlySent({ labelIds = [], payload }: GmailMetadataMessage): boolean {
+  if (!labelIds.includes('SENT') || labelIds.includes('INBOX')) return false;
+  const to = ['To', 'Cc', 'Bcc'].flatMap((name) => addresses(header(payload?.headers, name)));
+  return !addresses(header(payload?.headers, 'From')).some((address) => to.includes(address));
+}
+
 /** Transform a metadata message into the normalised event. */
 function toEvent(message: GmailMetadataMessage, id: string): GmailNewEmailEvent {
   const headers = message.payload?.headers;
@@ -89,7 +109,7 @@ const props = {
   query: shortText({
     label: 'Search query',
     description:
-      'A Gmail search, e.g. is:unread. Defaults to in:inbox, or with a label to all its mail except what you sent.',
+      'A Gmail search, e.g. is:unread. Defaults to in:inbox, or with a label to all its mail except what you sent to others.',
     required: false,
   }),
   label: dropdown<string, false>({
@@ -118,7 +138,7 @@ export const newEmail = defineTrigger({
     labelIds: ['INBOX', 'UNREAD'],
   },
   async poll({ auth, props: p, http, store, lastPolledAt, pages, cut }): Promise<GmailNewEmailEvent[]> {
-    const base = p.query && p.query.trim() !== '' ? p.query : defaultQuery(p.label);
+    const base = p.query?.trim() ? p.query : wholeLabel(p) ? '' : 'in:inbox';
     const refs = await paginate<GmailListRef>({
       http,
       auth,
@@ -139,21 +159,24 @@ export const newEmail = defineTrigger({
   },
   startsSilent: true,
   newestFirst: true,
-  async load({ auth, http }, { id }): Promise<GmailNewEmailEvent> {
+  async load({ auth, props: p, http }, { id }): Promise<GmailNewEmailEvent | null> {
     const { data } = await http.get<GmailMetadataMessage>(
       `${GMAIL_API_BASE}/messages/${encodeURIComponent(id)}`,
-      { auth, query: { format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date'] } },
+      {
+        auth,
+        query: { format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date', 'To', 'Cc', 'Bcc'] },
+      },
     );
+    if (wholeLabel(p) && p.label !== 'SENT' && onlySent(data)) return null;
     return toEvent(data, id);
   },
   /** Dedupe on the immutable Gmail message id. */
   dedupeKey: (event): string => event.id,
 });
 
-/** The search when the author gives none: the inbox, or a whole label, which a filter may give to mail it keeps out of the inbox. */
-function defaultQuery(label?: string): string {
-  if (!label || label === 'INBOX') return 'in:inbox';
-  return label === 'SENT' ? '' : '-in:sent';
+/** Whether to watch all of a label, which a filter may give to mail it keeps out of the inbox: with no search of the author's own. */
+function wholeLabel({ query, label }: { query?: string; label?: string }): boolean {
+  return Boolean(label) && label !== 'INBOX' && !query?.trim();
 }
 
 /** The Gmail `after:` bound in epoch seconds: as long before the last poll as Gmail can list a message late, but never before `from`, where this memory begins. */

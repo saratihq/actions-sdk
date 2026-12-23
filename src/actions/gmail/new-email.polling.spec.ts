@@ -120,7 +120,7 @@ describe('gmail.new_email polling trigger', () => {
   });
 
   it.each([
-    { name: 'the whole of a label but what was only sent', props: { label: 'Label_7' }, q: '-in:sent' },
+    { name: 'the whole of a label', props: { label: 'Label_7' }, q: '' },
     {
       name: 'a label under the search given with it',
       props: { label: 'Label_7', query: 'is:unread' },
@@ -135,6 +135,62 @@ describe('gmail.new_email polling trigger', () => {
     expect(asked.get('labelIds')).toBe(props.label);
     expect(asked.get('q')?.replace(/ ?after:\d+$/, '')).toBe(q);
     expect(asked.get('q')).toMatch(/after:\d+$/);
+  });
+
+  describe('with a label', () => {
+    const LABEL = 'Label_7';
+    const mail = (id: string, labels: string[], from: string, to: string, more: object[] = []): unknown => ({
+      id,
+      labelIds: [LABEL, ...labels],
+      payload: { headers: [{ name: 'From', value: from }, { name: 'To', value: to }, ...more] },
+    });
+    const ME = 'Jane Doe <Jane@example.com>';
+    const MAILS = [
+      mail('received', ['UNREAD'], 'ops@example.com', ME),
+      mail('to-others', ['SENT'], ME, 'Sam <sam@example.com>, "jane@example.com.au" <x@example.com.au>'),
+      mail('to-myself-in-the-inbox', ['SENT', 'INBOX'], ME, 'alias@example.org'),
+      mail('to-myself-past-the-inbox', ['SENT'], ME, 'sam@example.com, <jane@example.com>'),
+      mail('copy-to-myself', ['SENT'], ME, 'sam@example.com', [{ name: 'Cc', value: 'jane@example.com' }]),
+      mail('blind-copy-to-myself', ['SENT'], ME, 'sam@example.com', [
+        { name: 'Bcc', value: 'jane@example.com' },
+      ]),
+      mail('no-headers', ['SENT'], '', ''),
+    ] as { id: string; payload: { headers: { name: string; value: string }[] } }[];
+    const started = async (props: { label?: string; query?: string }): Promise<string[]> => {
+      const transport = new FakeTransport(({ url }): NormalizedResponse => {
+        const id = /\/messages\/([^/?]+)/.exec(url)?.[1];
+        if (!id) return { status: 200, headers: {}, data: { messages: [...MAILS].reverse() } };
+        const asked = new URL(url).searchParams.getAll('metadataHeaders');
+        const { payload, ...rest } = MAILS.find((m) => m.id === id)!;
+        const headers = payload.headers.filter(({ name }) => asked.includes(name));
+        return { status: 200, headers: {}, data: { ...rest, payload: { headers } } };
+      });
+      const store = await primedStore();
+      const { events } = await newEmail.runPoll({ auth: stubAuth(transport), props, store });
+      const opened = transport.requests.length;
+      expect((await newEmail.runPoll({ auth: stubAuth(transport), props, store })).events).toEqual([]);
+      // What starts nothing isn't opened a second time either.
+      expect(transport.requests).toHaveLength(opened + 1);
+      return events.map(({ id }) => id);
+    };
+
+    it('starts for all its mail, what you sent yourself too, but not for what you sent to others', async () => {
+      expect(await started({ label: LABEL })).toEqual([
+        'received',
+        'to-myself-in-the-inbox',
+        'to-myself-past-the-inbox',
+        'copy-to-myself',
+        'blind-copy-to-myself',
+      ]);
+    });
+
+    it.each([
+      { name: 'a search decides itself', props: { label: LABEL, query: 'has:attachment' } },
+      { name: 'Sent as the label means sent mail', props: { label: 'SENT' } },
+      { name: 'the inbox holds what it holds', props: {} },
+    ])('leaves nothing out where $name', async ({ props }) => {
+      expect(await started(props)).toEqual(MAILS.map(({ id }) => id));
+    });
   });
 
   it('honours a custom query prop', async () => {

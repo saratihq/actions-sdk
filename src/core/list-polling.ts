@@ -47,7 +47,8 @@ export async function readList<TProps extends PropsSchema, TItem>(
   const events: TItem[] = [];
   for (const index of now) {
     const item = items[index] as TItem;
-    events.push(def.load ? await def.load(ctx, item) : item);
+    const event = def.load ? await def.load(ctx, item) : item;
+    if (event !== null) events.push(event);
   }
 
   const later = new Set(fresh.slice(now.length).map((index) => keys[index]));
