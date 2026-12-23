@@ -12,6 +12,8 @@ interface Mail {
   received: number;
   visibleAt: number;
   deleted: boolean;
+  /** The folder it is in; the inbox unless said otherwise. */
+  folder?: string;
   preview?: string;
 }
 
@@ -20,7 +22,7 @@ const at = (hms: string): number => Date.parse(`2026-10-01T${hms}Z`);
 const wholeSecond = (ms: number): string =>
   new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000', '');
 
-/** Graph's `/me/messages` on loopback: live `$skip` paging over what is visible and not deleted at the controlled clock. */
+/** Graph's mail on loopback, one folder's or with `/me/messages` every folder's: live `$skip` paging over what is visible and not deleted at the controlled clock. */
 describe('outlook.new_email against a live-paging Graph on loopback (controlled clock)', () => {
   let server: LoopbackServer;
   let mails: Mail[];
@@ -48,7 +50,9 @@ describe('outlook.new_email against a live-paging Graph on loopback (controlled 
       const desc = url.searchParams.get('$orderby') === 'receivedDateTime desc';
       const top = Number(url.searchParams.get('$top') ?? 10);
       const skip = Number(url.searchParams.get('$skip') ?? 0);
+      const folder = /\/mailFolders\/([^/]+)\/messages$/.exec(url.pathname)?.[1];
       const listed = mails
+        .filter((m) => !folder || (m.folder ?? 'inbox') === folder)
         .filter((m) => !m.deleted && m.visibleAt <= now && Math.floor(m.received / 1000) * 1000 >= since)
         .sort((a, b) => (desc ? b.received - a.received : a.received - b.received));
       const page = listed.slice(skip, skip + top);
@@ -141,6 +145,33 @@ describe('outlook.new_email against a live-paging Graph on loopback (controlled 
     mail('late', at('09:01:57'), 3_500);
     const polls = Array.from({ length: 9 }, (_, i) => at('09:00:00') + i * 120_000);
     expect(lost(await pollAt(polls))).toEqual([]);
+  });
+
+  it('L4: only what arrives in the inbox starts a run, once, wherever it is moved to', async () => {
+    const store = new MemoryStore();
+    const auth = createDirectAuth(
+      outlookAuth,
+      { type: 'bearer', token: 'tok-loopback' },
+      { fetchImpl: toLoopback },
+    );
+    const check = async (instant: number): Promise<string[]> => {
+      now = instant;
+      jest.setSystemTime(instant);
+      const { events } = await withAllowedHosts('127.0.0.1', () =>
+        newEmail.runPoll({ auth, props: {}, store }),
+      );
+      return events.map(({ id }) => id);
+    };
+    expect(await check(at('09:00:00'))).toEqual([]);
+    mail('received', at('09:00:10'));
+    for (const folder of ['drafts', 'sentitems', 'junkemail', 'archive']) {
+      mail(folder, at('09:00:20'));
+      mails.at(-1)!.folder = folder;
+    }
+    expect(await check(at('09:01:00'))).toEqual(['received']);
+    // Graph gives a mail that is moved a new id.
+    Object.assign(mails[0]!, { id: 'received-moved', folder: 'deleteditems' });
+    expect(await check(at('09:02:00'))).toEqual([]);
   });
 
   it('L3: answers over the size limit are asked for again in smaller pages, and a message over it alone is named by the one before', async () => {

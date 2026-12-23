@@ -4,7 +4,7 @@ import type { HttpResponse } from '../../core/http/client';
 import type { PropsSchema } from '../../core/props';
 import { GRAPH_ME_BASE, MESSAGE_SELECT, type OutlookMessage, outlookAuth } from './common';
 
-/** Polling trigger — fires once per new message in the connected Outlook mailbox, deduped by message id. */
+/** Polling trigger — fires once per new message in the inbox, deduped by message id. Only the inbox: elsewhere are drafts, sent mail, and what was moved there, under a new id. */
 export const OUTLOOK_NEW_EMAIL_TYPE = 'outlook.new_email';
 
 /** Page size for the list call. */
@@ -28,7 +28,7 @@ export interface OutlookNewEmailEvent {
   to: string[];
 }
 
-/** The `/me/messages` list response envelope (the fields read). */
+/** The list response envelope (the fields read). */
 interface MessagesListResponse {
   value?: OutlookMessage[];
   /** Absolute URL of the next page; absent/empty on the last page. */
@@ -61,7 +61,7 @@ export const newEmail = defineTrigger({
   type: OUTLOOK_NEW_EMAIL_TYPE,
   strategy: 'polling',
   name: 'New email',
-  description: 'Fires when a new email arrives in the connected Outlook mailbox.',
+  description: 'Fires when a new email arrives in the inbox of the connected Outlook mailbox.',
   auth: outlookAuth,
   props: {} satisfies PropsSchema,
   sampleData: {
@@ -79,7 +79,7 @@ export const newEmail = defineTrigger({
   },
   async *pagesSince({ auth, http, since, pages }): AsyncGenerator<OutlookNewEmailEvent[]> {
     // Only the first page carries a query; later pages ride @odata.nextLink verbatim.
-    let url: string | undefined = `${GRAPH_ME_BASE}/messages`;
+    let url: string | undefined = `${GRAPH_ME_BASE}/mailFolders/inbox/messages`;
     // $filter and $orderby must share receivedDateTime in the same order, or Graph 400s with InefficientFilter.
     let query: Record<string, string | number> | undefined = {
       $select: MESSAGE_SELECT,
