@@ -6,6 +6,7 @@ import { type CredentialScope, credentialScope, scopeHandle } from './http/crede
 import type { JsonValue } from './http/types';
 import { parseProps, type PropsSchema, type PropsValue } from './props';
 import { SeenKeys } from './seen-keys';
+import { readBacklog } from './backlog';
 
 /** Minimal durable KV the runtime provides for dedup + cursor/watermark state. */
 export interface TriggerStore {
@@ -34,15 +35,37 @@ export interface PollingContext<TProps extends PropsSchema> {
   lastPolledAt?: string;
 }
 
-export interface PollingTriggerDefinition<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
+interface PollingBase<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
   strategy: 'polling';
+  /** Stable id per item so an item seen in a prior poll is not re-emitted. */
+  dedupeKey(item: TItem): string;
+}
+
+/** Polls a list. */
+export interface ListTriggerDefinition<TProps extends PropsSchema, TItem> extends PollingBase<TProps, TItem> {
   /** `poll` returns everything the list holds, however old, rather than what is recent. */
   wholeList?: boolean;
   /** Fetch candidate items (newest-relevant first); dedup happens in the SDK. */
   poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
-  /** Stable id per item so an item seen in a prior poll is not re-emitted. */
-  dedupeKey(item: TItem): string;
 }
+
+/** Polls items that carry the time they were created; each poll reads on from where the last one stopped, so a burst or a break loses nothing. */
+export interface BacklogTriggerDefinition<TProps extends PropsSchema, TItem> extends PollingBase<
+  TProps,
+  TItem
+> {
+  /** The items created at `since` (ms) or later, oldest first, a page at a time; read only as far as a poll needs. Earlier ones may come along and are skipped. */
+  pagesSince(ctx: PollingContext<TProps> & { since: number }): AsyncIterable<TItem[]>;
+  /** The time `pagesSince` sorts by, in ms. */
+  createdAt(item: TItem): number;
+  /** How long after its creation the app can take to list an item; a minute unless set. */
+  lagMs?: number;
+  /** Set where versions up to 0.4.2 saved this trigger's `cursor` in seconds. */
+  cursorInSeconds?: boolean;
+}
+
+export type PollingTriggerDefinition<TProps extends PropsSchema, TItem> =
+  ListTriggerDefinition<TProps, TItem> | BacklogTriggerDefinition<TProps, TItem>;
 
 export interface PollInput {
   auth: AuthHandle;
@@ -54,16 +77,15 @@ export interface PollInput {
 export interface PollResult<TItem> {
   events: TItem[];
   polledAt: string;
+  /** Whether more events wait in the app for the next poll. */
+  more: boolean;
 }
 
-export interface PollingTrigger<TProps extends PropsSchema, TItem> extends PollingTriggerDefinition<
-  TProps,
-  TItem
-> {
+export type PollingTrigger<TProps extends PropsSchema, TItem> = PollingTriggerDefinition<TProps, TItem> & {
   /** Poll once: validate props, fetch, dedupe against the store, advance the watermark. */
   runPoll(input: PollInput): Promise<PollResult<TItem>>;
   toManifest(): ManifestEntry;
-}
+};
 
 // ─── webhook ───
 
@@ -236,18 +258,22 @@ function buildPollingTrigger<TProps extends PropsSchema, TItem>(
         const http = input.http ?? new HttpClient();
         const lastPolledAt = await input.store.get<string>('lastPolledAt');
         const auth = scopeHandle(scope, input.auth);
-        const items = await def.poll({
-          auth,
-          props,
-          http,
-          store: input.store,
-          ...(lastPolledAt ? { lastPolledAt } : {}),
-        });
-
-        const fresh = await unseen(input.store, items, def.dedupeKey.bind(def), def.wholeList);
+        const ctx = { auth, props, http, store: input.store, ...(lastPolledAt ? { lastPolledAt } : {}) };
+        const { events, more } =
+          'pagesSince' in def
+            ? await readBacklog(def, ctx)
+            : {
+                events: await unseen(
+                  input.store,
+                  await def.poll(ctx),
+                  def.dedupeKey.bind(def),
+                  def.wholeList,
+                ),
+                more: false,
+              };
         const polledAt = new Date().toISOString();
         await input.store.set('lastPolledAt', polledAt);
-        return { events: fresh, polledAt };
+        return { events, polledAt, more };
       });
     },
     toManifest: manifest,

@@ -34,6 +34,14 @@ function queryResponse(): NormalizedResponse {
   };
 }
 
+/** A store past its first poll, shortly before the record. */
+async function primedStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', '2024-01-17T19:55:00.000Z');
+  await store.set('cursor', Date.parse('2024-01-17T19:55:00.000Z'));
+  return store;
+}
+
 /** Read the SOQL back out of the request URL, correctly decoded. */
 function soqlOf(url: string): string {
   return new URL(url).searchParams.get('q') ?? '';
@@ -49,10 +57,10 @@ describe('salesforce.new_record — polling', () => {
     expect(sent?.url.startsWith('https://acme.my.salesforce.com/services/data/v58.0/query')).toBe(true);
     const soql = soqlOf(sent?.url ?? '');
     expect(soql).toContain('SELECT Id, CreatedDate, Name, Company FROM Lead');
-    expect(soql).toContain('WHERE CreatedDate > ');
-    expect(soql).toContain('ORDER BY CreatedDate ASC');
+    expect(soql).toContain('WHERE CreatedDate >= ');
+    expect(soql).toContain('ORDER BY CreatedDate ASC, Id ASC LIMIT 200');
     // Datetime literal is unquoted ISO-8601 UTC (no single quotes, trailing Z).
-    expect(soql).toMatch(/CreatedDate > \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
+    expect(soql).toMatch(/CreatedDate >= \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
     expect(soql).not.toContain("'");
   });
 
@@ -61,7 +69,7 @@ describe('salesforce.new_record — polling', () => {
     const result = await newRecord.runPoll({
       auth: stubAuth(transport),
       props: PROPS,
-      store: new MemoryStore(),
+      store: await primedStore(),
     });
 
     expect(result.events).toEqual([
@@ -82,7 +90,7 @@ describe('salesforce.new_record — polling', () => {
   it('dedupes by record id across polls', async () => {
     const transport = new FakeTransport(() => queryResponse());
     const auth = stubAuth(transport);
-    const store = new MemoryStore();
+    const store = await primedStore();
 
     const first = await newRecord.runPoll({ auth, props: PROPS, store });
     expect(first.events.map((e) => e.id)).toEqual(['00Q5f000001abcDEAX']);

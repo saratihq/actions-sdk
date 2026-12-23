@@ -1,0 +1,264 @@
+import type { NormalizedRequest, NormalizedResponse } from '../core/http/types';
+import type { TriggerStore } from '../core/trigger';
+import { FakeTransport, stubAuth } from '../testing/fakes';
+import { MemoryStore } from '../testing/memory-store';
+import { newContact } from './hubspot/new-contact.polling';
+import { newConversation } from './intercom/new-conversation.polling';
+import { newRecord } from './salesforce/new-record.polling';
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const START = Date.parse('2026-12-01T09:00:20.000Z');
+
+interface Item {
+  id: string;
+  at: number;
+  /** When the app's list first shows it; its creation unless said otherwise. */
+  shownAt?: number;
+}
+
+const ok = (data: unknown): NormalizedResponse => ({ status: 200, headers: {}, data });
+const refused = (message: string): NormalizedResponse => ({ status: 400, headers: {}, data: { message } });
+
+function shown(items: Item[], order: 'id' | 'none' = 'none'): Item[] {
+  return items
+    .filter((item) => (item.shownAt ?? item.at) <= Date.now())
+    .sort((a, b) => a.at - b.at || (order === 'id' ? a.id.localeCompare(b.id) : 0));
+}
+
+/** CRM search: `createdate` in ms, at most 10,000 results for one query. */
+function hubspot(items: Item[], request: NormalizedRequest): NormalizedResponse {
+  const body = request.body as {
+    filterGroups: { filters: { operator: string; value: string }[] }[];
+    limit: number;
+    after?: string;
+  };
+  const [filter] = body.filterGroups[0]?.filters ?? [];
+  const bound = Number(filter?.value);
+  const hits = shown(items).filter((item) =>
+    filter?.operator === 'GTE' ? item.at >= bound : item.at > bound,
+  );
+  const from = Number(body.after ?? 0);
+  if (from + body.limit > 10_000) return refused('paging past 10,000 results');
+  const next = from + body.limit;
+  return ok({
+    results: hits.slice(from, next).map((item) => {
+      const createdAt = new Date(item.at).toISOString();
+      return { id: item.id, createdAt, properties: { createdate: createdAt } };
+    }),
+    paging: next < hits.length ? { next: { after: String(next) } } : {},
+  });
+}
+
+/** SOQL: `CreatedDate` to the second. */
+function salesforce(items: Item[], request: NormalizedRequest): NormalizedResponse {
+  const soql = new URL(request.url).searchParams.get('q') ?? '';
+  const shape =
+    /WHERE CreatedDate (>=?) (\S+?)(?: AND \(CreatedDate > (\S+) OR \(CreatedDate = (\S+) AND Id > '(\w+)'\)\))? ORDER BY CreatedDate ASC(, Id ASC)? LIMIT (\d+)$/.exec(
+      soql,
+    );
+  if (!shape) return refused(`MALFORMED_QUERY: ${soql}`);
+  const [, operator, since = '', later, same, id = '', byId, limit] = shape;
+  const second = (at: number): number => Math.floor(at / SECOND) * SECOND;
+  const hits = shown(
+    items.map((item) => ({ ...item, shownAt: item.shownAt ?? item.at, at: second(item.at) })),
+    byId ? 'id' : 'none',
+  )
+    .filter((item) => (operator === '>=' ? item.at >= Date.parse(since) : item.at > Date.parse(since)))
+    .filter(
+      (item) =>
+        !later || !same || item.at > Date.parse(later) || (item.at === Date.parse(same) && item.id > id),
+    );
+  const records = hits.slice(0, Number(limit)).map((item) => ({
+    attributes: { type: 'Lead' },
+    Id: item.id,
+    CreatedDate: new Date(item.at).toISOString().replace('Z', '+0000'),
+  }));
+  return ok({ totalSize: records.length, done: true, records });
+}
+
+interface IntercomQuery {
+  operator: string;
+  value: string | IntercomQuery[];
+}
+
+/** Conversation search; `byDay` answers as Intercom's contact search does, which knows days only. */
+const intercom =
+  (byDay: boolean) =>
+  (items: Item[], request: NormalizedRequest): NormalizedResponse => {
+    const body = request.body as unknown as {
+      query: IntercomQuery;
+      sort: { order: string };
+      pagination: { per_page: number; starting_after?: string };
+    };
+    const day = (seconds: number): number => (byDay ? Math.floor(seconds / 86_400) : seconds);
+    const matches = (query: IntercomQuery, seconds: number): boolean => {
+      if (Array.isArray(query.value)) {
+        const each = query.value.map((part) => matches(part, seconds));
+        return query.operator === 'OR' ? each.some(Boolean) : each.every(Boolean);
+      }
+      const bound = day(Number(query.value));
+      return query.operator === '=' ? day(seconds) === bound : day(seconds) > bound;
+    };
+    if (body.sort.order !== 'ascending') return refused('this stand-in only sorts ascending');
+    const hits = shown(items).filter((item) => matches(body.query, Math.floor(item.at / SECOND)));
+    const from = Number(body.pagination.starting_after ?? 0);
+    const next = from + body.pagination.per_page;
+    return ok({
+      conversations: hits
+        .slice(from, next)
+        .map((item) => ({ id: item.id, created_at: Math.floor(item.at / SECOND) })),
+      pages: next < hits.length ? { next: { starting_after: String(next) } } : {},
+    });
+  };
+
+type Answer = (items: Item[], request: NormalizedRequest) => NormalizedResponse;
+
+const SALESFORCE_PROPS = { instanceUrl: 'https://acme.my.salesforce.com', sobject: 'Lead' };
+
+/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in. */
+const APPS = [
+  {
+    name: 'hubspot.new_contact',
+    trigger: newContact,
+    props: {},
+    answer: hubspot,
+    already: 1_000,
+    unit: 1,
+  },
+  {
+    name: 'salesforce.new_record',
+    trigger: newRecord,
+    props: SALESFORCE_PROPS,
+    answer: salesforce,
+    already: 200,
+    unit: 1,
+  },
+  {
+    name: 'intercom.new_conversation',
+    trigger: newConversation,
+    props: {},
+    answer: intercom(false),
+    already: 1_000,
+    unit: SECOND,
+  },
+  {
+    name: 'intercom.new_conversation, searching by day',
+    trigger: newConversation,
+    props: {},
+    answer: intercom(true),
+    already: 1_000,
+    unit: SECOND,
+  },
+] satisfies {
+  name: string;
+  trigger: unknown;
+  props: Record<string, unknown>;
+  answer: Answer;
+  already: number;
+  unit: number;
+}[];
+
+const spread = (name: string, count: number, from: number, over: number): Item[] =>
+  Array.from({ length: count }, (_, i) => ({
+    id: `${name}${String(i).padStart(5, '0')}`,
+    at: from + Math.floor((i * over) / count),
+  }));
+
+describe.each(APPS)('$name — after a burst or a break', ({ trigger, props, answer, already, unit }) => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: START, doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick'] });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  function watch(items: Item[], store: TriggerStore = new MemoryStore()) {
+    const transport = new FakeTransport((request) => answer(items, request));
+    const started: string[][] = [];
+    const check = async (): Promise<string[]> => {
+      const { events } = await trigger.runPoll({ auth: stubAuth(transport), props, store });
+      const ids = events.map((event) => event.id);
+      started.push(ids);
+      return ids;
+    };
+    const checks = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i += 1) {
+        jest.setSystemTime(Date.now() + MINUTE);
+        await check();
+      }
+    };
+    return { items, transport, started, check, checks };
+  }
+
+  const inOrder = (items: Item[]): string[] => [...items].sort((a, b) => a.at - b.at).map((item) => item.id);
+
+  it('starts a run for every item of an import, and for what comes after it', async () => {
+    const app = watch([]);
+    await app.check();
+    app.items.push(...spread('import', 1_500, START + 20 * SECOND, 900));
+    await app.checks(20);
+    expect(app.started.flat().sort()).toEqual(app.items.map((item) => item.id).sort());
+    expect(Math.max(...app.started.map((ids) => ids.length))).toBe(100);
+
+    app.items.push({ id: 'later', at: Date.now() + 10 * SECOND });
+    await app.checks(1);
+    expect(app.started.at(-1)).toEqual(['later']);
+  });
+
+  it('catches up after a week off, oldest first, while new items join the end', async () => {
+    const app = watch([]);
+    await app.check();
+    app.items.push(...spread('away', 1_200, START + HOUR, 7 * DAY - 2 * HOUR));
+    jest.setSystemTime(START + 7 * DAY);
+    app.items.push(...spread('new', 30, START + 7 * DAY + 5 * SECOND, 15 * MINUTE));
+    await app.checks(20);
+    expect(app.started.flat()).toEqual(inOrder(app.items));
+    expect(app.started[1]).toHaveLength(100);
+  });
+
+  it('starts nothing twice, and nothing from before it was switched on', async () => {
+    const app = watch([
+      ...spread('old', 300, START - 30 * DAY, 29 * DAY),
+      ...spread('just', 5, START - 30 * SECOND, 25 * SECOND),
+    ]);
+    await app.check();
+    await app.checks(3);
+    expect(app.started.flat()).toEqual([]);
+    app.items.push({ id: 'first', at: Date.now() + SECOND });
+    await app.checks(3);
+    expect(app.started.flat()).toEqual(['first']);
+  });
+
+  it('finds an item its app lists 40 seconds late, after newer ones', async () => {
+    const app = watch([]);
+    await app.check();
+    app.items.push(
+      { id: 'late', at: START + 30 * SECOND, shownAt: START + 70 * SECOND },
+      { id: 'prompt', at: START + 50 * SECOND },
+    );
+    await app.checks(2);
+    expect(app.started).toEqual([[], ['prompt'], ['late']]);
+  });
+
+  it('goes on from the memory an earlier version left, and saves its place so that one can go on from it', async () => {
+    const old = spread('old', 400, START - 30 * DAY, 29 * DAY);
+    const imported = spread('import', 1_500, START - HOUR, 900);
+    const known = imported.slice(0, already);
+    const at = Math.floor((known.at(-1)?.at ?? 0) / unit);
+    const store = new MemoryStore();
+    await store.set('cursor', at);
+    await store.set('lastPolledAt', new Date(START - MINUTE).toISOString());
+    await store.set(
+      'seen',
+      known.map((item) => item.id),
+    );
+    const app = watch([...old, ...imported], store);
+    await app.checks(20);
+    expect(app.started.flat().sort()).toEqual(imported.slice(already).map((item) => item.id));
+
+    const cursor = (await store.get<number>('cursor')) ?? 0;
+    expect(cursor).toBeGreaterThanOrEqual(at);
+    expect(cursor * unit).toBeLessThanOrEqual(START);
+  });
+});

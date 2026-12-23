@@ -112,11 +112,13 @@ export {
   type ExecuteInput,
 } from './core/action';
 export {
+  type BacklogTriggerDefinition,
   defineTrigger,
   type DisableInput,
   type EnableInput,
   type HandleWebhookInput,
   type HandshakeResponse,
+  type ListTriggerDefinition,
   type PollingContext,
   type PollingTrigger,
   type PollingTriggerDefinition,

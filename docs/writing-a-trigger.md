@@ -29,6 +29,28 @@ export const newStory = defineTrigger({
 A consumer runs one cycle with `runPoll({ auth, props, store })` and gets back only the new events
 plus the advanced watermark.
 
+When the items carry the time they were created and the app can sort by it, give `pagesSince` instead
+of `poll`, so that an import or a week offline loses nothing:
+
+```ts
+  // Items created at `since` (ms) or later, oldest first, one page per `yield`.
+  async *pagesSince({ http, auth, since }) {
+    let after: string | undefined;
+    do {
+      const page = await listContacts(http, auth, { since, after });
+      yield page.contacts;
+      after = page.next;
+    } while (after);
+  },
+  createdAt: (contact) => Date.parse(contact.createdAt), // the time the pages are sorted by
+  dedupeKey: (contact) => contact.id,
+```
+
+One `runPoll` returns at most 100 new events, oldest first, reads no further than that takes, and says
+in `more` whether others wait; the next one goes on from there. The first only remembers what is
+there. `since` lies a minute before the newest item known, since an app can list an item late: set
+`lagMs` where it takes longer. Items from before `since` may come along; they are skipped.
+
 When `poll` returns everything a list holds, however old (a sheet, a feed, every task), set
 `wholeList: true` and read every page: with `maxItems`, items after that number would never be seen.
 The SDK then remembers every item the list holds, up to 100,000, and refuses a longer list with a
