@@ -100,6 +100,17 @@ describe('a trigger that reads on from where it stopped', () => {
     expect(app.store.snapshot()).toEqual(before);
   });
 
+  it('counts what the app sent along from before when it can read no further', async () => {
+    const earlier: Item[] = [];
+    const app = backlog([], 1, earlier);
+    await app.poll();
+    earlier.push(...many('old', 99, (i) => START - HOUR + i));
+    app.items.push(...many('a', 2, () => START + 1));
+    jest.setSystemTime(START + HOUR);
+    expect((await app.poll()).events).toHaveLength(1);
+    await expect(app.poll()).rejects.toThrow(/^more than 100 items/);
+  });
+
   it('passes over known items that fill all it can read, when their time moves on', async () => {
     const app = backlog([], 1);
     await app.poll();

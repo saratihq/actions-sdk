@@ -52,6 +52,7 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
   let latest = 0;
   let last: string | undefined;
   let pages = 0;
+  let listed = 0;
   let more = false;
 
   reading: for await (const page of namingLast(def.pagesSince({ ...ctx, since }), () => last)) {
@@ -70,6 +71,7 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
       if (at > latest) latest = at;
     }
     pages += 1;
+    listed += page.length;
     if (pages === MAX_PAGES_PER_POLL * ctx.pages.share) {
       more = true;
       break;
@@ -83,7 +85,7 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
   if (more && !first && events.length === 0 && Math.max(next - lag, readUpTo) <= since) {
     throw new ActionError({
       code: 'pagination_limit',
-      message: `more than ${read.size.toLocaleString('en-US')} items were created at about the same time, more than one check can read, so it can't get past them`,
+      message: `more than ${listed.toLocaleString('en-US')} items were created at about the same time, more than one check can read, so it can't get past them`,
       retryable: false,
     });
   }
