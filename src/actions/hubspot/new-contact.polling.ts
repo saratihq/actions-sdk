@@ -10,6 +10,7 @@ export const NEW_CONTACT_TYPE = 'hubspot.new_contact';
 
 const SEARCH_URL = `${HUBSPOT_API_BASE}/crm/v3/objects/contacts/search`;
 const PAGE_LIMIT = 100;
+const LAG_MS = 5 * 60_000;
 /** Contact properties fetched on every poll (HubSpot returns only what you ask for). */
 const CONTACT_PROPERTIES = ['email', 'firstname', 'lastname', 'phone', 'company', 'createdate'];
 
@@ -82,7 +83,10 @@ export const newContact = defineTrigger({
       after = results.length > 0 ? data.paging?.next?.after : undefined;
     } while (after !== undefined);
   },
+  // HubSpot says only that its search lists a new contact after "a few moments"; an import can take longer.
+  lagMs: LAG_MS,
   cursor: 'ms',
+  earlierLagMs: 60_000,
   createdAt: (event): number => Date.parse(event.properties.createdate ?? event.createdAt),
   dedupeKey: (event): string => event.id,
 });

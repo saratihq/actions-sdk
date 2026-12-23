@@ -12,6 +12,8 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const START = Date.parse('2026-12-01T09:00:20.000Z');
+/** How late each of these apps may list an item. */
+const LATE = 5 * MINUTE;
 
 interface Item {
   id: string;
@@ -119,7 +121,7 @@ type Answer = (items: Item[], request: NormalizedRequest) => NormalizedResponse;
 
 const SALESFORCE_PROPS = { instanceUrl: 'https://acme.my.salesforce.com', sobject: 'Lead' };
 
-/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in, `earlierLag` how far back of that it looked, `lag` how late the app may list an item, `quiet` how many requests a check takes once 702 items of one day are read. */
+/** `already` is how many of the items an earlier version's memory holds, `unit` what it saved its cursor in, `earlierLag` how far back of that it looked, `quiet` how many requests a check takes once 702 items of one day are read. */
 const APPS = [
   {
     name: 'hubspot.new_contact',
@@ -129,7 +131,6 @@ const APPS = [
     already: 1_000,
     unit: 1,
     earlierLag: MINUTE,
-    lag: MINUTE,
     quiet: 1,
   },
   {
@@ -140,7 +141,6 @@ const APPS = [
     already: 200,
     unit: 1,
     earlierLag: 2 * SECOND,
-    lag: 5 * MINUTE,
     quiet: 1,
   },
   {
@@ -151,7 +151,6 @@ const APPS = [
     already: 1_000,
     unit: SECOND,
     earlierLag: SECOND,
-    lag: MINUTE,
     quiet: 1,
   },
   {
@@ -162,7 +161,6 @@ const APPS = [
     already: 1_000,
     unit: SECOND,
     earlierLag: SECOND,
-    lag: MINUTE,
     quiet: 8,
   },
 ] satisfies {
@@ -173,7 +171,6 @@ const APPS = [
   already: number;
   unit: number;
   earlierLag: number;
-  lag: number;
   quiet: number;
 }[];
 
@@ -185,7 +182,7 @@ const spread = (name: string, count: number, from: number, over: number): Item[]
 
 describe.each(APPS)(
   '$name — after a burst or a break',
-  ({ trigger, props, answer, already, unit, earlierLag, lag, quiet }) => {
+  ({ trigger, props, answer, already, unit, earlierLag, quiet }) => {
     beforeEach(() => {
       jest.useFakeTimers({
         now: START,
@@ -272,6 +269,18 @@ describe.each(APPS)(
       expect(app.started).toEqual([[], ['prompt'], ['late']]);
     });
 
+    it.each([3 * MINUTE, LATE])(
+      'finds an item its app lists %d ms late in an account where nothing else happens',
+      async (late) => {
+        const app = watch([]);
+        await app.check();
+        const at = START + 30 * SECOND;
+        app.items.push({ id: 'prompt', at }, { id: 'late', at, shownAt: at + late });
+        await app.checks(12);
+        expect(app.started.flat()).toEqual(['prompt', 'late']);
+      },
+    );
+
     it('goes on from the memory an earlier version left, and saves its place so that one can go on from it', async () => {
       const old = spread('old', 400, START - 30 * DAY, 29 * DAY);
       const imported = spread('import', 1_500, START - HOUR, 900);
@@ -309,7 +318,7 @@ describe.each(APPS)(
       expect(app.started.flat().sort()).toEqual(inOrder(app.items).sort());
 
       app.items.push(...spread('more', 250, Date.now() + SECOND, 1));
-      await app.checks(4 + lag / MINUTE);
+      await app.checks(4 + LATE / MINUTE);
       const asked = app.transport.requests.length;
       await app.checks(10);
       expect(app.transport.requests.length - asked).toBe(10 * quiet);

@@ -7,6 +7,7 @@ export const NEW_CONVERSATION_TYPE = 'intercom.new_conversation';
 
 const SEARCH_URL = `${INTERCOM_API_BASE}/conversations/search`;
 const PER_PAGE = 100;
+const LAG_MS = 5 * 60_000;
 
 /** A normalised new-conversation event — trimmed to the fields workflows use. */
 export interface IntercomConversationEvent {
@@ -111,6 +112,8 @@ export const newConversation = defineTrigger({
       startingAfter = results.length > 0 ? data.pages?.next?.starting_after : undefined;
     } while (startingAfter);
   },
+  // Intercom doesn't say how long its search takes to list a new conversation.
+  lagMs: LAG_MS,
   cursor: 's',
   // Up to 0.4.2 it asked for what is later than two seconds before its cursor, in whole seconds.
   earlierLagMs: 1_000,
