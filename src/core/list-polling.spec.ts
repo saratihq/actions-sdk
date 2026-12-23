@@ -1,6 +1,6 @@
 import { FakeTransport, stubAuth } from '../testing/fakes';
 import { MemoryStore } from '../testing/memory-store';
-import { defineTrigger } from './trigger';
+import { defineTrigger, type PollResult } from './trigger';
 import { newItem as httpItem } from '../actions/http/new-item.polling';
 import { newRow } from '../actions/sheets/new-row.polling';
 import { newChannel } from '../actions/slack/new-channel.polling';
@@ -95,4 +95,47 @@ it('gives everything a list holds at the first poll, which a consumer drops, and
   const store = new MemoryStore();
   expect((await trigger.runPoll({ auth: answer({}), props: {}, store })).events).toHaveLength(450);
   expect((await trigger.runPoll({ auth: answer({}), props: {}, store })).events).toEqual([]);
+});
+
+describe('an app that lists more than a poll reads', () => {
+  let listed: string[] = [];
+  let cutAfter: number | undefined;
+  const trigger = defineTrigger({
+    type: 'test.new_item',
+    strategy: 'polling',
+    name: 'New item',
+    description: 'Fires for each new item.',
+    auth: { type: 'none' } as const,
+    props: {},
+    poll: ({ cut }) => {
+      if (cutAfter !== undefined) cut(cutAfter);
+      return Promise.resolve(listed.slice(0, cutAfter));
+    },
+    dedupeKey: (item: string) => item,
+  });
+  const auth = stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: {} })));
+
+  it('starts what was read, then goes on from now and says that some were left out', async () => {
+    const store = new MemoryStore();
+    const poll = (): Promise<PollResult<string>> => trigger.runPoll({ auth, props: {}, store });
+    listed = [];
+    await poll();
+    const place = await store.get('lastPolledAt');
+
+    listed = ids('new', 400);
+    cutAfter = 150;
+    expect(await poll()).toEqual({ events: listed.slice(0, 100), more: true, polledAt: place });
+    expect(await poll()).toMatchObject({ events: listed.slice(100, 150), more: false, leftOutAfter: 150 });
+
+    cutAfter = undefined;
+    listed = ['later'];
+    expect(await poll()).toEqual({ events: ['later'], more: false, polledAt: expect.any(String) as string });
+  });
+
+  it('says nothing of it at the first poll, which starts nothing', async () => {
+    cutAfter = 150;
+    listed = ids('old', 400);
+    const result = await trigger.runPoll({ auth, props: {}, store: new MemoryStore() });
+    expect(result).not.toHaveProperty('leftOutAfter');
+  });
 });

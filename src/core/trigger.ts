@@ -37,6 +37,8 @@ export interface PollingContext<TProps extends PropsSchema> {
   lastPolledAt?: string;
   /** The page size to ask for: pass `pages.size` the most the app allows. A poll whose answer is too large runs again with smaller ones. */
   pages: Pages;
+  /** Call it with the number of items read when the app lists more than a poll reads. Those still come out, 100 a poll; then the trigger goes on from now, and the consumer hears that the others were left out. */
+  cut: (read: number) => void;
 }
 
 interface PollingBase<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
@@ -97,6 +99,8 @@ export interface PollResult<TItem> {
   polledAt: string;
   /** Whether more events wait in the app for the next poll. */
   more: boolean;
+  /** Set when the app listed more at once than a poll reads: how many were read. New ones after them were left out for good. */
+  leftOutAfter?: number;
 }
 
 export type PollingTrigger<TProps extends PropsSchema, TItem> = PollingTriggerDefinition<TProps, TItem> & {
@@ -269,20 +273,24 @@ function buildPollingTrigger<TProps extends PropsSchema, TItem>(
         const lastPolledAt = await input.store.get<string>('lastPolledAt');
         const auth = scopeHandle(scope, input.auth);
         const startedAt = Date.now();
+        let read: number | undefined;
         const { events, more, place } = await readInPages((pages) => {
+          read = undefined;
           const ctx = {
             auth,
             props,
             http,
             store: input.store,
             pages,
+            cut: (items: number): void => void (read = items),
             ...(lastPolledAt ? { lastPolledAt } : {}),
           };
           return 'pagesSince' in def ? readBacklog(def, ctx) : readList(def, ctx);
         });
         const polledAt = new Date(place ?? startedAt).toISOString();
         await input.store.set('lastPolledAt', polledAt);
-        return { events, polledAt, more };
+        const leftOut = read !== undefined && lastPolledAt !== undefined && !more;
+        return { events, polledAt, more, ...(leftOut ? { leftOutAfter: read } : {}) };
       });
     },
     toManifest: manifest,

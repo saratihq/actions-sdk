@@ -12,7 +12,7 @@ export const GMAIL_NEW_EMAIL_TYPE = 'gmail.new_email';
 
 /** Page size for the list call, the most Gmail gives: it holds ids only. */
 const MAX_RESULTS = 500;
-/** Runaway guard on `nextPageToken` paging. */
+/** The most pages one poll reads: 100,000 messages. */
 const MAX_PAGES = 200;
 /** Default search when the author gives none — the inbox. */
 const DEFAULT_QUERY = 'in:inbox';
@@ -117,7 +117,7 @@ export const newEmail = defineTrigger({
     internalDate: '1784412011000',
     labelIds: ['INBOX', 'UNREAD'],
   },
-  async poll({ auth, props: p, http, lastPolledAt, pages }): Promise<GmailNewEmailEvent[]> {
+  async poll({ auth, props: p, http, lastPolledAt, pages, cut }): Promise<GmailNewEmailEvent[]> {
     const base = p.query && p.query.trim() !== '' ? p.query : DEFAULT_QUERY;
     const refs = await paginate<GmailListRef>({
       http,
@@ -132,6 +132,7 @@ export const newEmail = defineTrigger({
       extractItems: (res) => (res.data as GmailListResponse).messages ?? [],
       nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
       maxPages: MAX_PAGES * pages.share,
+      whenCut: cut,
       anySize: true,
     });
     return refs.map(({ id }) => ({ id, labelIds: [] }));

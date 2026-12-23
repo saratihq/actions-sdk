@@ -1,9 +1,8 @@
 import { SeenKeys } from '../../core/seen-keys';
 import { cursorInBody, paginate } from '../../core/http/pagination';
-import { defineTrigger } from '../../core/trigger';
+import { defineTrigger, type PollingContext } from '../../core/trigger';
 import type { AuthHandle } from '../../core/auth';
 import type { HttpClient } from '../../core/http/client';
-import type { Pages } from '../../core/pages';
 import type { PropsSchema } from '../../core/props';
 import { ZOOM_API_BASE, zoomAuth } from './common';
 
@@ -112,7 +111,7 @@ function listRecordings(
   http: HttpClient,
   auth: AuthHandle,
   from: string,
-  pages: Pages,
+  { pages, cut }: Pick<PollingContext<never>, 'pages' | 'cut'>,
 ): Promise<ZoomRecordingMeetingPayload[]> {
   return paginate({
     http,
@@ -123,6 +122,7 @@ function listRecordings(
     // Zoom returns "" (not a missing field) on the last page, which ends the paging too.
     nextPage: cursorInBody({ cursorPath: ['next_page_token'], cursorParam: 'next_page_token' }),
     maxPages: MAX_PAGES * pages.share,
+    whenCut: cut,
     anySize: true,
   });
 }
@@ -190,17 +190,17 @@ export const newRecording = defineTrigger({
       },
     ],
   },
-  async poll({ auth, http, store, lastPolledAt, pages }): Promise<ZoomRecordingEvent[]> {
+  async poll({ auth, http, store, lastPolledAt, pages, cut }): Promise<ZoomRecordingEvent[]> {
     // Self-baseline: on an empty watermark, record existing uuids into the dedupe set
     // and emit nothing, so pre-enable sessions never fire.
     if (!lastPolledAt) {
-      const existing = await listRecordings(http, auth, lookbackParam(new Date()), pages);
+      const existing = await listRecordings(http, auth, lookbackParam(new Date()), { pages, cut });
       const uuids = existing.map((m) => m.uuid).filter((u): u is string => typeof u === 'string');
       await (await SeenKeys.load(store)).remember(uuids);
       return [];
     }
 
-    const meetings = await listRecordings(http, auth, lookbackParam(new Date(lastPolledAt)), pages);
+    const meetings = await listRecordings(http, auth, lookbackParam(new Date(lastPolledAt)), { pages, cut });
     return meetings
       .map(toEvent)
       .filter((e): e is ZoomRecordingEvent => e !== null)

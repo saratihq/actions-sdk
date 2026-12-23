@@ -74,7 +74,7 @@ export const newRecord = defineTrigger({
     baseId: 'appXYZ123',
     tableId: 'Tasks',
   },
-  async poll({ auth, props, http, lastPolledAt, pages }): Promise<AirtableRecordEvent[]> {
+  async poll({ auth, props, http, lastPolledAt, pages, cut }): Promise<AirtableRecordEvent[]> {
     const cutoff = airtableUtc((lastPolledAt ? Date.parse(lastPolledAt) : Date.now()) - OVERLAP_MS);
     const records = await paginate<AirtableRecord>({
       http,
@@ -88,6 +88,7 @@ export const newRecord = defineTrigger({
       extractItems: (res) => (res.data as RecordsEnvelope).records ?? [],
       nextPage: cursorInBody({ cursorPath: ['offset'], cursorParam: 'offset' }),
       maxPages: MAX_PAGES * pages.share,
+      whenCut: cut,
       anySize: true,
     });
 

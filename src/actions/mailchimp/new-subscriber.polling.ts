@@ -1,4 +1,3 @@
-import { ActionError } from '../../core/errors';
 import { defineTrigger } from '../../core/trigger';
 import { shortText } from '../../core/props';
 import { mailchimpAuth, mailchimpBaseUrl, serverPrefixProp } from './common';
@@ -72,18 +71,15 @@ export const newSubscriber = defineTrigger({
     mergeFields: { FNAME: 'Ada', LNAME: 'Lovelace' },
   },
   /** Page the whole `since_timestamp_opt` window: its order is best-effort only. */
-  async poll({ auth, props, http, lastPolledAt, pages }): Promise<MailchimpSubscriberEvent[]> {
+  async poll({ auth, props, http, lastPolledAt, pages, cut }): Promise<MailchimpSubscriberEvent[]> {
     const from = (lastPolledAt ? Date.parse(lastPolledAt) : Date.now()) - OVERLAP_MS;
     const url = `${mailchimpBaseUrl(props.serverPrefix)}/lists/${encodeURIComponent(props.listId)}/members`;
     const count = pages.size(PAGE_SIZE);
     const rows: MailchimpMemberRow[] = [];
     for (let page = 0; ; page += 1) {
       if (page === MAX_PAGES * pages.share) {
-        throw new ActionError({
-          code: 'pagination_limit',
-          message: `Mailchimp lists more than ${(MAX_PAGES * PAGE_SIZE).toLocaleString('en-US')} new subscribers, more than one check can read`,
-          retryable: false,
-        });
+        cut(rows.length);
+        break;
       }
       const res = await http.get<MailchimpMembersEnvelope>(url, {
         auth,

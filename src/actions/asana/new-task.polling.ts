@@ -14,7 +14,7 @@ export const NEW_TASK_TYPE = 'asana.new_task';
 /** The task fields requested back — trimmed to what workflows use. */
 const TASK_FIELDS = 'name,created_at,completed,permalink_url,assignee.name';
 
-/** Runaway guard on the paging: 25,000 tasks changed since the last poll. */
+/** The most pages one poll reads: 25,000 tasks changed since the last one. */
 const MAX_PAGES = 250;
 
 /** The most tasks to know from the start: 50 requests, a third of what Asana's free plan allows in a minute. */
@@ -34,7 +34,7 @@ const created = (task: AsanaTask): number => Date.parse(task.created_at ?? '') |
 function readTasks(
   { http, auth }: Pick<PollingContext<never>, 'http' | 'auth'>,
   query: Record<string, QueryValue>,
-  most: { maxPages: number; maxItems?: number },
+  most: { maxPages: number; maxItems?: number; whenCut?: (read: number) => void },
 ): Promise<AsanaTask[]> {
   return paginate<AsanaTask>({
     http,
@@ -82,7 +82,7 @@ export const newTask = defineTrigger({
     }
     await store.set(CREATED_SINCE_KEY, all ? 0 : from);
   },
-  async poll({ auth, props, http, store, lastPolledAt, pages }): Promise<AsanaTask[]> {
+  async poll({ auth, props, http, store, lastPolledAt, pages, cut }): Promise<AsanaTask[]> {
     if (lastPolledAt === undefined) return [];
     const createdSince = (await store.get<number>(CREATED_SINCE_KEY)) ?? 0;
     // `modified_since` is load-bearing: /tasks lists by position in the project and can't sort by time.
@@ -94,7 +94,7 @@ export const newTask = defineTrigger({
         limit: pages.size(100),
         opt_fields: TASK_FIELDS,
       },
-      { maxPages: MAX_PAGES * pages.share },
+      { maxPages: MAX_PAGES * pages.share, whenCut: cut },
     );
     return tasks.filter((task) => created(task) >= createdSince);
   },

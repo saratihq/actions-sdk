@@ -14,7 +14,7 @@ const MAX_RESULTS = 250;
 /** Subtracted from the watermark to absorb clock skew; id-dedup makes the re-listed boundary a no-op. */
 const WATERMARK_OVERLAP_MS = 2 * 60 * 1000;
 
-/** Runaway guard on `nextPageToken` paging; the normal loop stops when the token runs out. */
+/** The most pages one poll reads: 100,000 events changed since the last one. */
 const MAX_PAGES = 400;
 
 /** A normalised "new event" — the fields workflows branch on and template into. */
@@ -85,7 +85,7 @@ export const newEvent = defineTrigger({
     organizer: 'organizer@example.com',
     attendees: ['guest@example.com'],
   },
-  async poll({ auth, props: p, http, lastPolledAt, pages }): Promise<CalendarNewEvent[]> {
+  async poll({ auth, props: p, http, lastPolledAt, pages, cut }): Promise<CalendarNewEvent[]> {
     // The floor for both the `updatedMin` query and the client-side creation filter.
     const floorMs = (lastPolledAt ? Date.parse(lastPolledAt) : Date.now()) - WATERMARK_OVERLAP_MS;
 
@@ -104,6 +104,7 @@ export const newEvent = defineTrigger({
       extractItems: (res) => (res.data as EventsListResponse).items ?? [],
       nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
       maxPages: MAX_PAGES * pages.share,
+      whenCut: cut,
       anySize: true,
     });
 
