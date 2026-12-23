@@ -33,6 +33,7 @@ whether others wait; the next cycles return those. Tell the SDK which are the ol
 is cut off is never seen. If there has to be a limit, pass `whenCut: cut` to `paginate` with `maxPages`, or
 call `cut` yourself: what was read still comes out, then the trigger goes on from now, and `leftOutAfter`
 tells the consumer that some were left out. A thrown error would come back at every cycle. Where the list gives little more than ids, fill in each returned item with `load`.
+`load` can answer `null` for an item that turns out not to count: it starts nothing and is not opened again.
 With `startsSilent: true` the first cycle only remembers what is there; read from now on in it.
 
 Ask for pages with `pages.size(100)`, 100 being the most the app allows. When an answer is too large to
