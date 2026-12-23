@@ -14,12 +14,24 @@ export const linearAuth: ApiKeyScheme = {
   origins: ['https://api.linear.app'],
   in: 'header',
   name: 'Authorization',
+  keyCheck: {
+    url: LINEAR_GRAPHQL_URL,
+    body: { query: '{ viewer { id } }' },
+    // GraphQL can answer 200 with an error, and Linear documents no status for a wrong key.
+    verdictOf: (status, data) => {
+      const errors = (data as GraphqlResponse<unknown> | null)?.errors;
+      if (!Array.isArray(errors) || errors.length === 0) return undefined;
+      const kinds = errors.flatMap(({ extensions }) => [extensions?.type, extensions?.code]);
+      if (kinds.some((kind) => /^authentication.?error$/i.test(kind ?? ''))) return 'refused';
+      return status < 400 ? 'unknown' : undefined;
+    },
+  },
 };
 
 /** A GraphQL response envelope: `data` on success, `errors` on failure (still HTTP 200). */
 export interface GraphqlResponse<T> {
   data?: T;
-  errors?: Array<{ message: string; extensions?: { code?: string } }>;
+  errors?: Array<{ message: string; extensions?: { code?: string; type?: string } }>;
 }
 
 /** Run a GraphQL operation and return its `data`; Linear signals failure as HTTP 200 + `errors`, so unwrap it here. */

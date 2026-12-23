@@ -1,13 +1,19 @@
 import { ActionError } from './errors';
 import type { NormalizedRequest, Transport } from './http/types';
+import type { KeyCheck } from './key-check';
 
 export type AuthSchemeType = 'oauth2' | 'apiKey' | 'basic' | 'none' | 'custom';
 
 /** Where a scheme's credential may be sent: exact origins (`https://slack.com`) or `https://*.zendesk.com` for any subdomain. */
 export type CredentialOrigins = readonly [string, ...string[]];
 
+interface Checkable {
+  /** How to ask the app whether it takes a pasted key; without it a wrong key shows at the first step. */
+  keyCheck?: KeyCheck;
+}
+
 /** OAuth2 — the credential is a bearer access token attached as `Authorization: Bearer …`. */
-export interface OAuth2Scheme {
+export interface OAuth2Scheme extends Checkable {
   type: 'oauth2';
   origins: CredentialOrigins;
   /** Connect-UI metadata; not needed to attach the bearer token at runtime. */
@@ -17,7 +23,7 @@ export interface OAuth2Scheme {
 }
 
 /** API key — attached as a header or a query param, with an optional value prefix. */
-export interface ApiKeyScheme {
+export interface ApiKeyScheme extends Checkable {
   type: 'apiKey';
   origins: CredentialOrigins;
   in: 'header' | 'query';
@@ -28,7 +34,7 @@ export interface ApiKeyScheme {
 }
 
 /** HTTP Basic — `Authorization: Basic base64(user:pass)`. */
-export interface BasicScheme {
+export interface BasicScheme extends Checkable {
   type: 'basic';
   origins: CredentialOrigins;
   /** The provider takes the API key as the username (`<key>:api_token`), so the username is scrubbed from failures like the password. */

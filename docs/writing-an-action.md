@@ -86,6 +86,19 @@ is sent. On a direct connection a redirect never carries the credential to anoth
 body a `custom` scheme changed is never replayed to one. When user input becomes part of a hostname, pass it
 through `hostLabel` so a value like `evil.com#` can't escape the template.
 
+A scheme whose credential people paste can name a `keyCheck`, a read that needs as few rights as the app
+allows:
+
+```ts
+keyCheck: { url: 'https://api.github.com/user' },
+```
+
+`checkKey(scheme, credential)` asks it once and answers `accepted`, `limited` (the app knows the key, but it
+may not do this read), `refused`, or `unknown` when the app didn't say: it was not reached, was asked too often,
+or failed. It answers `null` for a scheme without a `keyCheck`. A 401 counts as `refused` and a 403 as `limited`; an app that says it
+another way gets a `verdictOf`. Where the read isn't of the account the key belongs to, name it in `reads`
+(`'owners'`), so a `limited` key can be told which right it lacks.
+
 Use `none` for actions that need no credential (the utility actions).
 
 ### Upgrading to 0.2

@@ -11,6 +11,7 @@ export const stripeAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: { url: `${STRIPE_API_BASE}/balance`, reads: 'the balance' },
 };
 
 /** Stripe's list envelope, generic over the resource. */

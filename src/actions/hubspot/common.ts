@@ -13,6 +13,7 @@ export const hubspotAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: { url: `${HUBSPOT_API_BASE}/crm/v3/owners?limit=1`, reads: 'owners' },
 };
 
 /** A HubSpot CRM object (contact/company/deal), trimmed to what workflows read. */
