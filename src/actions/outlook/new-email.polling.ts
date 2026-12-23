@@ -1,10 +1,18 @@
 import { LATE_LISTING_MS } from '../../core/backlog';
 import { defineTrigger } from '../../core/trigger';
+import { ActionError } from '../../core/errors';
 import type { HttpResponse } from '../../core/http/client';
-import type { PropsSchema } from '../../core/props';
-import { GRAPH_ME_BASE, MESSAGE_SELECT, type OutlookMessage, outlookAuth } from './common';
+import { dropdown } from '../../core/props';
+import {
+  deletedFolders,
+  folderOptions,
+  mailFolderUrl,
+  MESSAGE_SELECT,
+  type OutlookMessage,
+  outlookAuth,
+} from './common';
 
-/** Polling trigger — fires once per new message in the inbox, deduped by message id. Only the inbox: elsewhere are drafts, sent mail, and what was moved there, under a new id. */
+/** Polling trigger — fires once per new message in one folder, deduped by message id. Never the whole mailbox: a mail that is moved gets a new id, and would count again. */
 export const OUTLOOK_NEW_EMAIL_TYPE = 'outlook.new_email';
 
 /** Page size for the list call. */
@@ -35,6 +43,17 @@ interface MessagesListResponse {
   '@odata.nextLink'?: string;
 }
 
+/** Also for the folder of another account, whose id means nothing in this mailbox. */
+function folderGone(cause?: ActionError): ActionError {
+  return new ActionError({
+    code: 'invalid_input',
+    message:
+      'The folder this trigger watches is not in this mailbox any more: it was deleted, or the trigger uses another account now. Choose another folder, or none for the inbox.',
+    retryable: false,
+    ...(cause ? { status: cause.status, cause } : {}),
+  });
+}
+
 /** Transform a Graph message into the normalised event, or null if it has no id. */
 function toEvent(message: OutlookMessage): OutlookNewEmailEvent | null {
   if (!message.id) return null;
@@ -61,9 +80,18 @@ export const newEmail = defineTrigger({
   type: OUTLOOK_NEW_EMAIL_TYPE,
   strategy: 'polling',
   name: 'New email',
-  description: 'Fires when a new email arrives in the inbox of the connected Outlook mailbox.',
+  description:
+    'Fires when a new email arrives in the inbox of the connected Outlook mailbox, or in a folder you pick.',
   auth: outlookAuth,
-  props: {} satisfies PropsSchema,
+  props: {
+    folder: dropdown<string, false>({
+      label: 'Folder',
+      description:
+        'Defaults to the inbox. In another folder, mail counts when it is put there within five minutes after it came, as a rule in Outlook does.',
+      required: false,
+      options: ({ auth, http }) => folderOptions(http, auth),
+    }),
+  },
   sampleData: {
     id: 'AAMkAGUAAAwTW09AAA=',
     subject: 'You have late tasks!',
@@ -77,9 +105,10 @@ export const newEmail = defineTrigger({
     conversationId: 'AAQkAGUAAAwTW09AAA=',
     to: ['me@example.com'],
   },
-  async *pagesSince({ auth, http, since, pages }): AsyncGenerator<OutlookNewEmailEvent[]> {
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<OutlookNewEmailEvent[]> {
     // Only the first page carries a query; later pages ride @odata.nextLink verbatim.
-    let url: string | undefined = `${GRAPH_ME_BASE}/mailFolders/inbox/messages`;
+    let url: string | undefined = `${mailFolderUrl(props.folder || 'inbox')}/messages`;
+    let empty = true;
     // $filter and $orderby must share receivedDateTime in the same order, or Graph 400s with InefficientFilter.
     let query: Record<string, string | number> | undefined = {
       $select: MESSAGE_SELECT,
@@ -88,14 +117,18 @@ export const newEmail = defineTrigger({
       $filter: `receivedDateTime ge ${new Date(since).toISOString()}`,
     };
     while (url) {
-      const res: HttpResponse<MessagesListResponse> = await http.get<MessagesListResponse>(url, {
-        auth,
-        ...(query ? { query } : {}),
-      });
-      yield (res.data.value ?? []).map(toEvent).filter((event) => event !== null);
+      const res: HttpResponse<MessagesListResponse> = await http
+        .get<MessagesListResponse>(url, { auth, ...(query ? { query } : {}) })
+        .catch((err: unknown) => {
+          throw props.folder && err instanceof ActionError && err.status === 404 ? folderGone(err) : err;
+        });
+      const events = (res.data.value ?? []).map(toEvent).filter((event) => event !== null);
+      if (events.length > 0) empty = false;
+      yield events;
       url = res.data['@odata.nextLink'] || undefined;
       query = undefined;
     }
+    if (empty && props.folder && (await deletedFolders(http, auth)).has(props.folder)) throw folderGone();
   },
   createdAt: (event) => Date.parse(event.receivedDateTime ?? ''),
   lagMs: LATE_LISTING_MS,
