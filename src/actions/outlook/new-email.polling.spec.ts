@@ -87,7 +87,9 @@ describe('outlook.new_email polling trigger', () => {
     await newEmail.runPoll({ auth: stubAuth(transport), props: {}, store });
 
     const q = readableQuery(transport.requests[0]!);
-    expect(transport.requests[0]!.url).toContain('https://graph.microsoft.com/v1.0/me/messages');
+    expect(transport.requests[0]!.url).toContain(
+      'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?',
+    );
     expect(q).toContain('$orderby=receivedDateTime asc');
     expect(q).toContain('$select=');
     expect(q).toContain('$top=50');
@@ -100,7 +102,7 @@ describe('outlook.new_email polling trigger', () => {
 
   it('pages the whole window via @odata.nextLink (a >1-page burst is never truncated)', async () => {
     const nextLink =
-      'https://graph.microsoft.com/v1.0/me/messages?$select=id&$orderby=receivedDateTime+desc&$top=50&$skiptoken=PAGE2';
+      'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$select=id&$orderby=receivedDateTime+desc&$top=50&$skiptoken=PAGE2';
     const transport = new FakeTransport((_req, callIndex) =>
       callIndex === 0
         ? okResponse({ value: [MESSAGE_LATE_TASKS], '@odata.nextLink': nextLink })
