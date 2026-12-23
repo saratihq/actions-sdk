@@ -1,12 +1,23 @@
 import type { JsonValue } from '../../../core/http/types';
-import { asArray, asRecord } from '../generate-text';
-import { answeredCalls, normalizeUsage, throwNoTurn, type ToolCallDraft, uniqueToolCalls } from './shared';
+import { firstCandidate, geminiEnding } from '../gemini';
+import { asArray, asRecord } from '../json';
+import {
+  answeredCalls,
+  answersToolResults,
+  boundToolChoice,
+  completedTurn,
+  normalizeUsage,
+  throwNoTurn,
+  type ToolCallDraft,
+  uniqueToolCalls,
+} from './shared';
 import type {
   AgentConversationMessage,
   AgentModelAdapter,
   AgentModelRequest,
   AgentModelResult,
   AgentToolCall,
+  AgentToolChoice,
   AgentToolSchema,
 } from './types';
 
@@ -93,8 +104,9 @@ function geminiIssuedId(call: AgentToolCall, index: number): string | undefined 
   return call.id === synthesizeId(call.name, index) ? undefined : call.id;
 }
 
-/** An assistant turn → a `model` content with a text part (if any) + `functionCall` parts. */
+/** An assistant turn → its parts as returned when signed, else a text part (if any) + `functionCall` parts. */
 function modelContent(message: AgentConversationMessage): JsonValue {
+  if (message.replay?.provider === 'gemini') return { role: 'model', parts: message.replay.content };
   const parts: JsonValue[] = [];
   if (message.content) parts.push({ text: message.content });
   (message.toolCalls ?? []).forEach((call, index) => {
@@ -141,7 +153,10 @@ function geminiContents(messages: readonly AgentConversationMessage[]): JsonValu
   return out;
 }
 
+const FUNCTION_CALLING_MODE: Record<AgentToolChoice, string> = { auto: 'AUTO', none: 'NONE' };
+
 function buildBody(req: AgentModelRequest): JsonValue {
+  const toolChoice = boundToolChoice(req);
   const generationConfig: Record<string, JsonValue> = {};
   if (req.temperature !== undefined) generationConfig.temperature = req.temperature;
   if (req.maxTokens !== undefined) generationConfig.maxOutputTokens = req.maxTokens;
@@ -151,14 +166,25 @@ function buildBody(req: AgentModelRequest): JsonValue {
     ...(req.tools.length > 0
       ? { tools: [{ functionDeclarations: req.tools.map(functionDeclaration) }] }
       : {}),
+    ...(toolChoice
+      ? { toolConfig: { functionCallingConfig: { mode: FUNCTION_CALLING_MODE[toolChoice] } } }
+      : {}),
     ...(req.system ? { systemInstruction: { parts: [{ text: req.system }] } } : {}),
     ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
   };
 }
 
-function parseResponse(data: unknown): AgentModelResult {
-  const parts = asArray(asRecord(asRecord(asArray(asRecord(data)?.candidates)?.[0])?.content)?.parts);
-  if (!parts) throwNoTurn('gemini');
+// Gemini 3+ rejects a step whose first functionCall part comes back without its signature, in that exact part.
+function carriesSignature(part: unknown): boolean {
+  const signature = asRecord(part)?.thoughtSignature;
+  return typeof signature === 'string' && signature.length > 0;
+}
+
+function parseResponse(data: unknown, req?: AgentModelRequest): AgentModelResult {
+  const ending = geminiEnding(data);
+  const candidate = firstCandidate(data);
+  if (!candidate && ending.kind === 'finished') throwNoTurn('gemini');
+  const parts = asArray(asRecord(candidate?.content)?.parts) ?? [];
   const textParts: string[] = [];
   const drafts: ToolCallDraft[] = [];
   for (const raw of parts) {
@@ -173,7 +199,7 @@ function parseResponse(data: unknown): AgentModelResult {
         name: fnCall.name,
         input: fnCall.args ?? {},
       });
-    } else if (typeof part?.text === 'string') {
+    } else if (typeof part?.text === 'string' && part.thought !== true) {
       textParts.push(part.text);
     }
   }
@@ -189,7 +215,16 @@ function parseResponse(data: unknown): AgentModelResult {
     'candidatesTokenCount',
     'totalTokenCount',
   );
-  return { ...(text ? { text } : {}), toolCalls, ...(usage ? { usage } : {}) };
+  const replay = parts.some(carriesSignature)
+    ? { provider: 'gemini' as const, content: parts as JsonValue }
+    : undefined;
+  const turn: AgentModelResult = {
+    ...(text ? { text } : {}),
+    toolCalls,
+    ...(usage ? { usage } : {}),
+    ...(replay ? { replay } : {}),
+  };
+  return completedTurn('gemini', ending, turn, candidate?.finishReason === 'STOP' && answersToolResults(req));
 }
 
 /** Gemini generateContent tool-aware adapter. */

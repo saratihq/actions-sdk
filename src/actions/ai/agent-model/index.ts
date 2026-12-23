@@ -1,10 +1,12 @@
 import type { ApiKeyScheme, AuthHandle } from '../../../core/auth';
 import { ActionError } from '../../../core/errors';
 import type { HttpClient } from '../../../core/http/client';
-import { claudeAuth } from '../claude';
-import { geminiAuth } from '../gemini';
-import { mistralAuth } from '../mistral';
-import { openaiAuth } from '../openai';
+import { claudeAuth, claudeTimeoutMs } from '../claude';
+import { geminiAuth, geminiTimeoutMs } from '../gemini';
+import { mistralAuth, mistralTimeoutMs } from '../mistral';
+import { postModel } from '../model-call';
+import { openaiAuth, openaiTimeoutMs } from '../openai';
+import { refuseRetiredModel } from '../retired-models';
 import { anthropicAgentAdapter } from './anthropic';
 import { mistralAgentAdapter, openaiAgentAdapter } from './chat-completions';
 import { geminiAgentAdapter } from './gemini';
@@ -17,6 +19,13 @@ const ADAPTERS: Record<AgentProvider, AgentModelAdapter> = {
   openai: openaiAgentAdapter,
   mistral: mistralAgentAdapter,
   gemini: geminiAgentAdapter,
+};
+
+const TIMEOUT_MS: Record<AgentProvider, number> = {
+  claude: claudeTimeoutMs,
+  openai: openaiTimeoutMs,
+  mistral: mistralTimeoutMs,
+  gemini: geminiTimeoutMs,
 };
 
 /** Generate one agent turn against `req.provider`; throws `invalid_input` for an unknown provider. */
@@ -33,12 +42,17 @@ export async function callAgentModel(
       retryable: false,
     });
   }
-  const res = await http.post<unknown>(adapter.buildUrl(req), {
+  refuseRetiredModel(req.provider, req.model);
+  const data = await postModel(http, {
+    provider: req.provider,
+    model: req.model,
+    url: adapter.buildUrl(req),
     auth,
-    ...(adapter.extraHeaders ? { headers: adapter.extraHeaders } : {}),
+    headers: adapter.extraHeaders,
     body: adapter.buildBody(req),
+    timeoutMs: TIMEOUT_MS[req.provider],
   });
-  return adapter.parseResponse(res.data);
+  return adapter.parseResponse(data, req);
 }
 
 /** The four provider adapters, exposed for targeted testing / advanced binding. */
@@ -60,7 +74,9 @@ export type {
   AgentModelResult,
   AgentProvider,
   AgentToolCall,
+  AgentToolChoice,
   AgentToolSchema,
+  AgentTurnReplay,
   AgentUsage,
   JsonSchema,
 } from './types';
