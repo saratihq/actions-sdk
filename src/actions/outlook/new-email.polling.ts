@@ -1,3 +1,4 @@
+import { LATE_LISTING_MS } from '../../core/backlog';
 import { defineTrigger } from '../../core/trigger';
 import type { HttpResponse } from '../../core/http/client';
 import type { PropsSchema } from '../../core/props';
@@ -8,8 +9,6 @@ export const OUTLOOK_NEW_EMAIL_TYPE = 'outlook.new_email';
 
 /** Page size for the list call. */
 const TOP = 50;
-/** Overlap on the watermark so a boundary message is never skipped; id-dedupe suppresses the re-list. */
-const OVERLAP_MS = 120_000;
 
 /** A normalised "new email" event — trimmed to the fields workflows use. */
 export interface OutlookNewEmailEvent {
@@ -99,7 +98,8 @@ export const newEmail = defineTrigger({
     }
   },
   createdAt: (event) => Date.parse(event.receivedDateTime ?? ''),
-  lagMs: OVERLAP_MS,
+  lagMs: LATE_LISTING_MS,
+  earlierLagMs: 120_000,
   /** Dedupe on the immutable message id. */
   dedupeKey: (event): string => event.id,
 });

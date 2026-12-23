@@ -1,3 +1,4 @@
+import { LATE_LISTING_MS } from '../../core/backlog';
 import { defineTrigger } from '../../core/trigger';
 import { shortText } from '../../core/props';
 import { DRIVE_FILES_URL, driveAuth } from './common';
@@ -8,8 +9,6 @@ import { DRIVE_FILES_URL, driveAuth } from './common';
  */
 export const DRIVE_NEW_FILE_TYPE = 'drive.new_file';
 
-/** Re-scan overlap (2 min) so a file created mid-poll is never missed; dedupe kills the double. */
-const OVERLAP_MS = 120_000;
 /** The metadata fields requested/returned — includes `createdTime`, which the shared list fields omit. */
 const FILE_FIELDS = 'id,name,mimeType,createdTime,modifiedTime,webViewLink,parents';
 
@@ -106,6 +105,7 @@ export const newFile = defineTrigger({
     } while (pageToken);
   },
   createdAt: (event) => Date.parse(event.createdTime),
-  lagMs: OVERLAP_MS,
+  lagMs: LATE_LISTING_MS,
+  earlierLagMs: 120_000,
   dedupeKey: (event): string => event.id,
 });

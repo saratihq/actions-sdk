@@ -1,3 +1,4 @@
+import { LATE_LISTING_MS } from '../../core/backlog';
 import { defineTrigger } from '../../core/trigger';
 import type { JsonValue } from '../../core/http/types';
 import { dropdown } from '../../core/props';
@@ -5,9 +6,6 @@ import { databaseOptions, NOTION_API_BASE, NOTION_HEADERS, notionAuth } from './
 
 /** Polling trigger — fires for each page created in a Notion database after the trigger is enabled. */
 export const NOTION_NEW_PAGE_TYPE = 'notion.new_page';
-
-/** Re-scan overlap (2 min) so a page created mid-poll is never missed; dedupe kills the double. */
-const OVERLAP_MS = 120_000;
 
 /** A normalised new-page event — trimmed to the fields a workflow reads. */
 export interface NotionPageEvent {
@@ -96,6 +94,7 @@ export const newPage = defineTrigger({
   },
   createdAt: (event) => Date.parse(event.createdTime),
   // Notion gives a page's creation to the minute.
-  lagMs: OVERLAP_MS,
+  lagMs: LATE_LISTING_MS + 60_000,
+  earlierLagMs: 120_000,
   dedupeKey: (event): string => event.id,
 });
