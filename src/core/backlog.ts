@@ -10,6 +10,9 @@ export const MAX_EVENTS_PER_POLL = 100;
 const MAX_PAGES_PER_POLL = 100;
 const DEFAULT_LAG_MS = 60_000;
 
+/** For an app that can list an item minutes after it came. */
+export const LATE_LISTING_MS = 5 * 60_000;
+
 /** What one poll found, oldest first. */
 export interface PollRead<TItem> {
   events: TItem[];

@@ -266,6 +266,8 @@ interface App {
   answer: Answer;
   /** Which item an event is about. */
   idOf: (event: never) => string;
+  /** How late it may list an item, if later than a minute. */
+  late?: number;
   /** What versions up to 0.4.2 saved besides `seen` and `lastPolledAt`, after they had read `count` items. */
   saved?: (count: number) => Record<string, unknown>;
 }
@@ -291,18 +293,21 @@ const APPS: App[] = [
     poll: (auth, store) => newDriveFile.runPoll({ auth, store, props: {} }),
     answer: drive,
     idOf: byId,
+    late: 5 * MINUTE,
   },
   {
     name: 'notion.new_page',
     poll: (auth, store) => newPage.runPoll({ auth, store, props: { databaseId: 'd1' } }),
     answer: notion,
     idOf: byId,
+    late: 5 * MINUTE,
   },
   {
     name: 'outlook.new_email',
     poll: (auth, store) => newOutlookEmail.runPoll({ auth, store, props: {} }),
     answer: outlook,
     idOf: byId,
+    late: 5 * MINUTE,
   },
   {
     name: 'airtable.new_record',
@@ -328,6 +333,7 @@ const APPS: App[] = [
     poll: (auth, store) => newGmail.runPoll({ auth, store, props: {} }),
     answer: gmail,
     idOf: (event: { snippet: string }) => event.snippet,
+    late: 5 * MINUTE,
   },
   {
     name: 'zendesk.new_ticket',
@@ -359,7 +365,7 @@ const spread = (name: string, count: number, from: number, over: number): Item[]
 
 const ids = (items: Item[]): string[] => items.map((item) => item.id);
 
-describe.each(APPS)('$name — after a burst or a break', ({ poll, answer, idOf, saved }) => {
+describe.each(APPS)('$name — after a burst or a break', ({ poll, answer, idOf, late, saved }) => {
   beforeEach(() => {
     jest.useFakeTimers({ now: START, doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick'] });
   });
@@ -440,6 +446,37 @@ describe.each(APPS)('$name — after a burst or a break', ({ poll, answer, idOf,
     );
     await app.checks(2);
     expect(app.started).toEqual([[], ['prompt'], ['late']]);
+  });
+
+  const whenLate = late ? it : it.skip;
+  whenLate('finds an item its app lists minutes late, however the checks fall', async () => {
+    for (let offset = 0; offset < MINUTE; offset += 7 * SECOND) {
+      jest.setSystemTime(START);
+      const app = watch([]);
+      await app.checks(8);
+      const at = Date.now() + offset;
+      app.items.push({ id: 'prompt', at }, { id: 'late', at, shownAt: at + (late as number) });
+      await app.checks(8);
+      expect(app.started.flat()).toEqual(['prompt', 'late']);
+    }
+  });
+
+  whenLate('starts nothing from before it was switched on when the update comes right after', async () => {
+    const store = new MemoryStore();
+    await store.set('lastPolledAt', iso(START - 20 * SECOND));
+    // An earlier version looked two minutes back when it was switched on.
+    await store.set('seen', ['seen']);
+    const app = watch(
+      [
+        { id: 'before', at: START - 200 * SECOND },
+        { id: 'seen', at: START - 100 * SECOND },
+      ],
+      store,
+    );
+    await app.checks(3);
+    app.items.push({ id: 'after', at: Date.now() + SECOND });
+    await app.checks(6);
+    expect(app.started.flat()).toEqual(['after']);
   });
 
   it('finds an item its app lists late in the middle of a burst', async () => {

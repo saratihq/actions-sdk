@@ -1,5 +1,6 @@
+import { LATE_LISTING_MS } from '../../core/backlog';
 import { cursorInBody, paginate } from '../../core/http/pagination';
-import { defineTrigger } from '../../core/trigger';
+import { defineTrigger, type TriggerStore } from '../../core/trigger';
 import { dropdown, shortText } from '../../core/props';
 import { GMAIL_API_BASE, gmailAuth, labelOptions } from './common';
 
@@ -14,8 +15,8 @@ export const GMAIL_NEW_EMAIL_TYPE = 'gmail.new_email';
 const MAX_RESULTS = 500;
 /** The most pages one poll reads: 100,000 messages. */
 const MAX_PAGES = 200;
-/** Subtracted from the watermark before it becomes the `after:` bound; id-dedupe absorbs the re-list. */
-const OVERLAP_SECONDS = 120;
+/** How far back versions up to 0.4.3 looked; they are sure to remember no more. */
+const EARLIER_LAG_MS = 120_000;
 
 /** A normalised "new email" event — headers + snippet, trimmed to what workflows use. */
 export interface GmailNewEmailEvent {
@@ -116,7 +117,7 @@ export const newEmail = defineTrigger({
     internalDate: '1784412011000',
     labelIds: ['INBOX', 'UNREAD'],
   },
-  async poll({ auth, props: p, http, lastPolledAt, pages, cut }): Promise<GmailNewEmailEvent[]> {
+  async poll({ auth, props: p, http, store, lastPolledAt, pages, cut }): Promise<GmailNewEmailEvent[]> {
     const base = p.query && p.query.trim() !== '' ? p.query : defaultQuery(p.label);
     const refs = await paginate<GmailListRef>({
       http,
@@ -124,7 +125,7 @@ export const newEmail = defineTrigger({
       url: `${GMAIL_API_BASE}/messages`,
       // Bound by `after:` so a burst larger than one page is paged in full, not truncated to the head window.
       query: {
-        q: `${base} after:${afterEpochSeconds(lastPolledAt)}`.trim(),
+        q: `${base} after:${await afterEpochSeconds(store, lastPolledAt)}`.trim(),
         maxResults: pages.size(MAX_RESULTS),
         labelIds: p.label,
       },
@@ -155,9 +156,13 @@ function defaultQuery(label?: string): string {
   return label === 'SENT' ? '' : '-in:sent';
 }
 
-/** The Gmail `after:` epoch-seconds bound: the last-poll instant, less the overlap margin. */
-function afterEpochSeconds(lastPolledAt?: string): number {
-  const ms = Date.parse(lastPolledAt ?? '');
-  const base = Number.isNaN(ms) ? Date.now() : ms;
-  return Math.floor(base / 1000) - OVERLAP_SECONDS;
+/** The Gmail `after:` bound in epoch seconds: as long before the last poll as Gmail can list a message late, but never before `from`, where this memory begins. */
+async function afterEpochSeconds(store: TriggerStore, lastPolledAt?: string): Promise<number> {
+  const lastPoll = lastPolledAt === undefined ? Date.now() : Date.parse(lastPolledAt);
+  let from = await store.get<number>('from');
+  if (from === undefined) {
+    from = lastPoll - EARLIER_LAG_MS;
+    await store.set('from', from);
+  }
+  return Math.floor(Math.max(lastPoll - LATE_LISTING_MS, from) / 1000);
 }
