@@ -14,8 +14,6 @@ export const GMAIL_NEW_EMAIL_TYPE = 'gmail.new_email';
 const MAX_RESULTS = 500;
 /** The most pages one poll reads: 100,000 messages. */
 const MAX_PAGES = 200;
-/** Default search when the author gives none — the inbox. */
-const DEFAULT_QUERY = 'in:inbox';
 /** Subtracted from the watermark before it becomes the `after:` bound; id-dedupe absorbs the re-list. */
 const OVERLAP_SECONDS = 120;
 
@@ -89,7 +87,8 @@ function toEvent(message: GmailMetadataMessage, id: string): GmailNewEmailEvent 
 const props = {
   query: shortText({
     label: 'Search query',
-    description: 'A Gmail search, e.g. is:unread. Defaults to in:inbox.',
+    description:
+      'A Gmail search, e.g. is:unread. Defaults to in:inbox, or with a label to all its mail except what you sent.',
     required: false,
   }),
   label: dropdown<string, false>({
@@ -118,14 +117,14 @@ export const newEmail = defineTrigger({
     labelIds: ['INBOX', 'UNREAD'],
   },
   async poll({ auth, props: p, http, lastPolledAt, pages, cut }): Promise<GmailNewEmailEvent[]> {
-    const base = p.query && p.query.trim() !== '' ? p.query : DEFAULT_QUERY;
+    const base = p.query && p.query.trim() !== '' ? p.query : defaultQuery(p.label);
     const refs = await paginate<GmailListRef>({
       http,
       auth,
       url: `${GMAIL_API_BASE}/messages`,
       // Bound by `after:` so a burst larger than one page is paged in full, not truncated to the head window.
       query: {
-        q: `${base} after:${afterEpochSeconds(lastPolledAt)}`,
+        q: `${base} after:${afterEpochSeconds(lastPolledAt)}`.trim(),
         maxResults: pages.size(MAX_RESULTS),
         labelIds: p.label,
       },
@@ -149,6 +148,12 @@ export const newEmail = defineTrigger({
   /** Dedupe on the immutable Gmail message id. */
   dedupeKey: (event): string => event.id,
 });
+
+/** The search when the author gives none: the inbox, or a whole label, which a filter may give to mail it keeps out of the inbox. */
+function defaultQuery(label?: string): string {
+  if (!label || label === 'INBOX') return 'in:inbox';
+  return label === 'SENT' ? '' : '-in:sent';
+}
 
 /** The Gmail `after:` epoch-seconds bound: the last-poll instant, less the overlap margin. */
 function afterEpochSeconds(lastPolledAt?: string): number {

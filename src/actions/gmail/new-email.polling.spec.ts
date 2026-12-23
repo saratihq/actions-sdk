@@ -119,6 +119,24 @@ describe('gmail.new_email polling trigger', () => {
     expect(getUrl).toContain('metadataHeaders=From');
   });
 
+  it.each([
+    { name: 'the whole of a label but what was only sent', props: { label: 'Label_7' }, q: '-in:sent' },
+    {
+      name: 'a label under the search given with it',
+      props: { label: 'Label_7', query: 'is:unread' },
+      q: 'is:unread',
+    },
+    { name: 'sent mail when that is the label', props: { label: 'SENT' }, q: '' },
+    { name: 'the inbox when that is the label', props: { label: 'INBOX' }, q: 'in:inbox' },
+  ])('watches $name', async ({ props, q }) => {
+    const transport = gmailTransport();
+    await newEmail.runPoll({ auth: stubAuth(transport), props, store: await primedStore() });
+    const asked = new URL(transport.requests[0]!.url).searchParams;
+    expect(asked.get('labelIds')).toBe(props.label);
+    expect(asked.get('q')?.replace(/ ?after:\d+$/, '')).toBe(q);
+    expect(asked.get('q')).toMatch(/after:\d+$/);
+  });
+
   it('honours a custom query prop', async () => {
     const transport = gmailTransport();
     await newEmail.runPoll({
