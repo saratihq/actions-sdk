@@ -39,7 +39,7 @@ export async function readBacklog<TProps extends PropsSchema, TItem>(
   const unit = def.cursor === 's' ? 1000 : 1;
   const cursor = def.cursor && (await store.get<number>('cursor'));
   const lastPoll = first ? startedAt : Date.parse(lastPolledAt);
-  const place = cursor === undefined ? lastPoll : cursor * unit;
+  const place = cursor === undefined ? Math.floor(lastPoll / unit) * unit : cursor * unit;
   const known = await store.get<Known>('known');
   // Another version moved on since: its memory reaches back no further than it looked.
   const standing = known?.place === place ? known : undefined;

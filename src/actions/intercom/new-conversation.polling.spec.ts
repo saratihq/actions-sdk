@@ -66,12 +66,12 @@ describe('intercom.new_conversation — polling', () => {
       sort: { field: string; order: string };
       pagination: { per_page: number };
     };
-    // A minute before the cursor, as unix seconds in a string; `=` covers the day itself where dates compare by day.
+    // A second before the cursor, as unix seconds in a string; `=` covers the day itself where dates compare by day.
     expect(body.query).toEqual({
       operator: 'OR',
       value: [
-        { field: 'created_at', operator: '=', value: '1663597140' },
-        { field: 'created_at', operator: '>', value: '1663597140' },
+        { field: 'created_at', operator: '=', value: '1663597199' },
+        { field: 'created_at', operator: '>', value: '1663597199' },
       ],
     });
     // Monotonic pagination: ascending created_at, not the last_request_at DESC default.

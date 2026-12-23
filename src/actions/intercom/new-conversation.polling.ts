@@ -112,6 +112,8 @@ export const newConversation = defineTrigger({
     } while (startingAfter);
   },
   cursor: 's',
+  // Up to 0.4.2 it asked for what is later than two seconds before its cursor, in whole seconds.
+  earlierLagMs: 1_000,
   createdAt: (event): number => event.createdAt * 1000,
   dedupeKey: (event): string => event.id,
 });

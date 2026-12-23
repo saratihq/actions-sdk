@@ -150,7 +150,7 @@ const APPS = [
     answer: intercom(false),
     already: 1_000,
     unit: SECOND,
-    earlierLag: MINUTE,
+    earlierLag: SECOND,
     lag: MINUTE,
     quiet: 1,
   },
@@ -161,7 +161,7 @@ const APPS = [
     answer: intercom(true),
     already: 1_000,
     unit: SECOND,
-    earlierLag: MINUTE,
+    earlierLag: SECOND,
     lag: MINUTE,
     quiet: 8,
   },
@@ -334,11 +334,29 @@ describe.each(APPS)(
       await store.set('cursor', Math.floor((done.at(-1)?.at ?? 0) / unit));
       await store.set('lastPolledAt', new Date(START - MINUTE).toISOString());
       // What 0.4.2 is sure to know: the items its last check read, back to `earlierLag` before its place.
-      const remembered = done.filter((item) => item.at >= (done.at(-1)?.at ?? 0) - earlierLag - SECOND);
+      const place = Math.floor((done.at(-1)?.at ?? 0) / unit) * unit;
+      const remembered = done.filter((item) => item.at >= place - earlierLag);
       await store.set('seen', remembered.map((item) => item.id).reverse());
       const app = watch(imported, store);
       await app.checks(25);
       expect(app.started.flat().sort()).toEqual(imported.slice(3_000).map((item) => item.id));
+    });
+
+    it('starts nothing from before it was switched on when the update comes weeks later', async () => {
+      const store = new MemoryStore();
+      await store.set('cursor', START / unit);
+      await store.set('lastPolledAt', new Date(START + 14 * DAY).toISOString());
+      const app = watch([{ id: 'before', at: START - earlierLag - 1 }], store);
+      jest.setSystemTime(START + 14 * DAY);
+      await app.checks(2);
+      expect(app.started.flat()).toEqual([]);
+    });
+
+    it('starts from a place an earlier version can go on from', async () => {
+      const store = new MemoryStore();
+      jest.setSystemTime(START + 376);
+      await watch([], store).check();
+      expect(await store.get('cursor')).toBe(Math.floor((START + 376) / unit));
     });
 
     it('asks for smaller pages when an answer is too large to read', async () => {
