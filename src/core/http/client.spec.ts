@@ -104,6 +104,31 @@ describe('HttpClient', () => {
   });
 });
 
+describe('HttpClient — an answer that is a web page', () => {
+  it.each([
+    '<!doctype html><html lang="en"><head><title>Not found</title></head></html>',
+    '\r\n<html>\r\n<head><title>404 Not Found</title></head>',
+    '<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">',
+  ])('says that a web page came back, without quoting it: %s', async (page) => {
+    const transport = new FakeTransport(() => ({ status: 404, headers: {}, data: page }));
+    await expect(
+      new HttpClient().get('https://api.example.com/x', { auth: stubAuth(transport) }),
+    ).rejects.toMatchObject({
+      status: 404,
+      message: 'HTTP 404: the address answered with a web page, not with data',
+    });
+  });
+
+  it('still quotes an error in plain text or XML', async () => {
+    for (const data of ['no such list', '<Error><Code>NoSuchKey</Code></Error>']) {
+      const transport = new FakeTransport(() => ({ status: 404, headers: {}, data }));
+      await expect(
+        new HttpClient().get('https://api.example.com/x', { auth: stubAuth(transport) }),
+      ).rejects.toMatchObject({ message: `HTTP 404: ${data}` });
+    }
+  });
+});
+
 describe('HttpClient — a caller abort', () => {
   const aborted = (): AbortSignal => {
     const controller = new AbortController();
