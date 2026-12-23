@@ -37,6 +37,7 @@ export const HTTP_NEW_ITEM_TYPE = 'http.new_item';
 export const newItem = defineTrigger({
   type: HTTP_NEW_ITEM_TYPE,
   strategy: 'polling',
+  wholeList: true,
   name: 'New item from HTTP endpoint',
   description: 'Fires for each new item returned by polling an HTTP endpoint.',
   auth: { type: 'none' },

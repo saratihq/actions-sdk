@@ -8,6 +8,7 @@ export const RSS_NEW_ITEM_TYPE = 'rss.new_item';
 export const newItem = defineTrigger({
   type: RSS_NEW_ITEM_TYPE,
   strategy: 'polling',
+  wholeList: true,
   name: 'New RSS Item',
   description: 'Fires for each new item published to an RSS or Atom feed.',
   auth: { type: 'none' },

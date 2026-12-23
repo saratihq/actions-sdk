@@ -29,6 +29,13 @@ export const newStory = defineTrigger({
 A consumer runs one cycle with `runPoll({ auth, props, store })` and gets back only the new events
 plus the advanced watermark.
 
+When `poll` returns everything a list holds, however old (a sheet, a feed, every task), set
+`wholeList: true` and read every page: with `maxItems`, items after that number would never be seen.
+The SDK then remembers every item the list holds, up to 100,000, and refuses a longer list with a
+reason. It keeps items that left the list too, up to 1,000 in all while the list is shorter than
+that, so a list that once comes back empty or cut short starts nothing old. A trigger that keeps a
+set of its own uses `SeenKeys` (`src/core/seen-keys.ts`), never a list cut to a length.
+
 ## Webhook triggers
 
 Receive a provider callback, verify it, and turn it into events. A registered webhook also creates

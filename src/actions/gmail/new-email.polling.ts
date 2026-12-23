@@ -1,3 +1,4 @@
+import { SeenKeys } from '../../core/seen-keys';
 import { defineTrigger } from '../../core/trigger';
 import { dropdown, shortText } from '../../core/props';
 import { GMAIL_API_BASE, gmailAuth, labelOptions } from './common';
@@ -124,7 +125,7 @@ export const newEmail = defineTrigger({
     const q = `${base} after:${afterEpochSeconds(lastPolledAt)}`;
 
     // Skip ids the SDK already emitted; this reads the same set `dedupeKey` populates.
-    const seen = new Set((await store.get<string[]>('seen')) ?? []);
+    const seen = await SeenKeys.load(store);
     const events: GmailNewEmailEvent[] = [];
     let pageToken: string | undefined;
     do {

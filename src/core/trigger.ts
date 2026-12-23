@@ -5,15 +5,13 @@ import { HttpClient } from './http/client';
 import { type CredentialScope, credentialScope, scopeHandle } from './http/credential-scope';
 import type { JsonValue } from './http/types';
 import { parseProps, type PropsSchema, type PropsValue } from './props';
+import { SeenKeys } from './seen-keys';
 
 /** Minimal durable KV the runtime provides for dedup + cursor/watermark state. */
 export interface TriggerStore {
   get<T = unknown>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
 }
-
-/** Cap on the remembered dedup keys — bounds store growth on a hot trigger. */
-const DEDUPE_CAP = 1000;
 
 interface TriggerBase<TProps extends PropsSchema> {
   type: string;
@@ -38,6 +36,8 @@ export interface PollingContext<TProps extends PropsSchema> {
 
 export interface PollingTriggerDefinition<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
   strategy: 'polling';
+  /** `poll` returns everything the list holds, however old, rather than what is recent. */
+  wholeList?: boolean;
   /** Fetch candidate items (newest-relevant first); dedup happens in the SDK. */
   poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
   /** Stable id per item so an item seen in a prior poll is not re-emitted. */
@@ -194,24 +194,25 @@ export function defineTrigger<TProps extends PropsSchema, TItem>(
     : buildWebhookTrigger(def, manifest, scope);
 }
 
-// The items whose key isn't remembered yet, and the remembered keys with theirs in front, capped.
+// The items whose key isn't remembered yet, each key once; every key is remembered.
 async function unseen<TItem>(
   store: TriggerStore,
   items: TItem[],
   keyOf: (item: TItem) => string,
-): Promise<{ fresh: TItem[]; remembered: string[] }> {
-  const seen = (await store.get<string[]>('seen')) ?? [];
-  const seenSet = new Set(seen);
-  const fresh: TItem[] = [];
-  const freshKeys: string[] = [];
-  for (const item of items) {
-    const key = keyOf(item);
-    if (seenSet.has(key)) continue;
-    seenSet.add(key);
-    fresh.push(item);
-    freshKeys.push(key);
-  }
-  return { fresh, remembered: [...freshKeys, ...seen].slice(0, DEDUPE_CAP) };
+  wholeList = false,
+): Promise<TItem[]> {
+  const seen = await SeenKeys.load(store);
+  const keys = items.map(keyOf);
+  const taken = new Set<string>();
+  const fresh = items.filter((_, index) => {
+    const key = keys[index] as string;
+    if (taken.has(key) || seen.has(key)) return false;
+    taken.add(key);
+    return true;
+  });
+  const known = wholeList && seen.forgotPartOf(keys);
+  await seen.remember(keys);
+  return known ? [] : fresh;
 }
 
 async function scrubbed<T>(auth: AuthHandle, work: () => T | Promise<T>): Promise<T> {
@@ -243,9 +244,8 @@ function buildPollingTrigger<TProps extends PropsSchema, TItem>(
           ...(lastPolledAt ? { lastPolledAt } : {}),
         });
 
-        const { fresh, remembered } = await unseen(input.store, items, def.dedupeKey.bind(def));
+        const fresh = await unseen(input.store, items, def.dedupeKey.bind(def), def.wholeList);
         const polledAt = new Date().toISOString();
-        await input.store.set('seen', remembered);
         await input.store.set('lastPolledAt', polledAt);
         return { events: fresh, polledAt };
       });
@@ -322,10 +322,7 @@ function buildWebhookTrigger<TProps extends PropsSchema, TItem>(
         });
 
         const dedupeKey = def.dedupeKey?.bind(def);
-        if (!dedupeKey) return events;
-        const { fresh, remembered } = await unseen(input.store, events, dedupeKey);
-        if (fresh.length > 0) await input.store.set('seen', remembered);
-        return fresh;
+        return dedupeKey ? unseen(input.store, events, dedupeKey) : events;
       });
     },
     toManifest: manifest,
