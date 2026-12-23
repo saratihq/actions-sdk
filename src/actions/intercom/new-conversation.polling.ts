@@ -106,6 +106,7 @@ export const newConversation = defineTrigger({
         auth,
         headers: INTERCOM_HEADERS,
         body,
+        idempotent: true,
       });
       const results = data.conversations ?? [];
       yield results.map(toEvent);

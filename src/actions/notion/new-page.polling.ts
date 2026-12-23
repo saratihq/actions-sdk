@@ -71,7 +71,12 @@ export const newPage = defineTrigger({
         page_size: pages.size(100),
       };
       if (cursor) body.start_cursor = cursor;
-      const { data } = await http.post<QueryEnvelope>(url, { auth, headers: NOTION_HEADERS, body });
+      const { data } = await http.post<QueryEnvelope>(url, {
+        auth,
+        headers: NOTION_HEADERS,
+        body,
+        idempotent: true,
+      });
       yield (data.results ?? []).flatMap((page) =>
         typeof page.id === 'string'
           ? [

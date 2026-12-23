@@ -77,7 +77,7 @@ export const newContact = defineTrigger({
         limit: pages.size(PAGE_LIMIT),
       };
       if (after !== undefined) body.after = after;
-      const { data } = await http.post<HubspotSearchResponse>(SEARCH_URL, { auth, body });
+      const { data } = await http.post<HubspotSearchResponse>(SEARCH_URL, { auth, body, idempotent: true });
       const results = data.results ?? [];
       yield results.map(toEvent);
       after = results.length > 0 ? data.paging?.next?.after : undefined;

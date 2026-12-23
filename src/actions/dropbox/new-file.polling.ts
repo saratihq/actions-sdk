@@ -61,6 +61,7 @@ async function drainChanges(
     const res = await http.post<DropboxListFolderResult>(`${DROPBOX_API_BASE}/files/list_folder/continue`, {
       auth,
       body: { cursor: next },
+      idempotent: true,
     });
     collected.push(...(res.data.entries ?? []));
     next = res.data.cursor ?? next;
@@ -107,7 +108,7 @@ export const newFile = defineTrigger({
     if (!stored) {
       const res = await http.post<LatestCursorResult>(
         `${DROPBOX_API_BASE}/files/list_folder/get_latest_cursor`,
-        { auth, body: { path, recursive, include_deleted: false } },
+        { auth, body: { path, recursive, include_deleted: false }, idempotent: true },
       );
       if (res.data.cursor) await store.set(CURSOR_KEY, res.data.cursor);
       return [];
