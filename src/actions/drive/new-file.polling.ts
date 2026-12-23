@@ -1,5 +1,4 @@
 import { defineTrigger } from '../../core/trigger';
-import { cursorInBody, paginate } from '../../core/http/pagination';
 import { shortText } from '../../core/props';
 import { DRIVE_FILES_URL, driveAuth } from './common';
 
@@ -11,8 +10,6 @@ export const DRIVE_NEW_FILE_TYPE = 'drive.new_file';
 
 /** Re-scan overlap (2 min) so a file created mid-poll is never missed; dedupe kills the double. */
 const OVERLAP_MS = 120_000;
-/** Hard cap on files collected per poll — bounds a burst without unbounded paging. */
-const MAX_PER_POLL = 1000;
 /** The metadata fields requested/returned — includes `createdTime`, which the shared list fields omit. */
 const FILE_FIELDS = 'id,name,mimeType,createdTime,modifiedTime,webViewLink,parents';
 
@@ -49,6 +46,21 @@ function escapeQ(value: string): string {
   return value.replace(/'/g, "\\'");
 }
 
+function toEvent(file: DriveListFile): DriveFileEvent[] {
+  if (typeof file.id !== 'string') return [];
+  return [
+    {
+      id: file.id,
+      name: file.name ?? '',
+      mimeType: file.mimeType ?? '',
+      createdTime: file.createdTime ?? '',
+      ...(file.modifiedTime ? { modifiedTime: file.modifiedTime } : {}),
+      ...(file.webViewLink ? { webViewLink: file.webViewLink } : {}),
+      ...(file.parents ? { parents: file.parents } : {}),
+    },
+  ];
+}
+
 export const newFile = defineTrigger({
   type: DRIVE_NEW_FILE_TYPE,
   strategy: 'polling',
@@ -71,44 +83,29 @@ export const newFile = defineTrigger({
     webViewLink: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view',
     parents: ['0BwFolderId'],
   },
-  async poll({ auth, props, http, lastPolledAt }): Promise<DriveFileEvent[]> {
-    // First activation baselines the watermark rather than backfilling existing files.
-    if (!lastPolledAt) return [];
-
-    const cutoff = new Date(Date.parse(lastPolledAt) - OVERLAP_MS).toISOString();
-    const clauses = [`trashed = false`, `createdTime > '${cutoff}'`];
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<DriveFileEvent[]> {
+    const clauses = [`trashed = false`, `createdTime >= '${new Date(since).toISOString()}'`];
     if (props.folderId) clauses.push(`'${escapeQ(props.folderId)}' in parents`);
-
-    const files = await paginate<DriveListFile>({
-      http,
-      auth,
-      url: DRIVE_FILES_URL,
-      query: {
-        q: clauses.join(' and '),
-        orderBy: 'createdTime desc',
-        pageSize: 100,
-        fields: `nextPageToken, files(${FILE_FIELDS})`,
-        // Include shared drives so a file created there also fires the trigger.
-        supportsAllDrives: true,
-        includeItemsFromAllDrives: true,
-      },
-      extractItems: (res) => (res.data as DriveListEnvelope).files ?? [],
-      nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
-      maxItems: MAX_PER_POLL,
-      anySize: true,
-    });
-
-    return files
-      .filter((file): file is DriveListFile & { id: string } => typeof file.id === 'string')
-      .map((file) => ({
-        id: file.id,
-        name: file.name ?? '',
-        mimeType: file.mimeType ?? '',
-        createdTime: file.createdTime ?? '',
-        ...(file.modifiedTime ? { modifiedTime: file.modifiedTime } : {}),
-        ...(file.webViewLink ? { webViewLink: file.webViewLink } : {}),
-        ...(file.parents ? { parents: file.parents } : {}),
-      }));
+    let pageToken: string | undefined;
+    do {
+      const { data } = await http.get<DriveListEnvelope>(DRIVE_FILES_URL, {
+        auth,
+        query: {
+          q: clauses.join(' and '),
+          orderBy: 'createdTime',
+          pageSize: pages.size(100),
+          fields: `nextPageToken, files(${FILE_FIELDS})`,
+          // Include shared drives so a file created there also fires the trigger.
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true,
+          pageToken,
+        },
+      });
+      yield (data.files ?? []).flatMap(toEvent);
+      pageToken = data.nextPageToken;
+    } while (pageToken);
   },
+  createdAt: (event) => Date.parse(event.createdTime),
+  lagMs: OVERLAP_MS,
   dedupeKey: (event): string => event.id,
 });

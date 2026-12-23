@@ -1,7 +1,5 @@
 import { defineTrigger } from '../../core/trigger';
-import type { HttpClient } from '../../core/http/client';
 import type { JsonValue } from '../../core/http/types';
-import type { AuthHandle } from '../../core/auth';
 import { dropdown } from '../../core/props';
 import { databaseOptions, NOTION_API_BASE, NOTION_HEADERS, notionAuth } from './common';
 
@@ -10,8 +8,6 @@ export const NOTION_NEW_PAGE_TYPE = 'notion.new_page';
 
 /** Re-scan overlap (2 min) so a page created mid-poll is never missed; dedupe kills the double. */
 const OVERLAP_MS = 120_000;
-/** Hard page-fetch cap so a runaway cursor can't loop forever. */
-const MAX_PAGES = 10;
 
 /** A normalised new-page event — trimmed to the fields a workflow reads. */
 export interface NotionPageEvent {
@@ -43,31 +39,6 @@ interface QueryEnvelope {
   next_cursor?: string | null;
 }
 
-/** Query a database for pages created after `since`, newest-first, walking `start_cursor` to completion. */
-async function queryPagesSince(
-  http: HttpClient,
-  auth: AuthHandle,
-  databaseId: string,
-  since: string,
-): Promise<NotionPageResult[]> {
-  const url = `${NOTION_API_BASE}/databases/${encodeURIComponent(databaseId)}/query`;
-  const results: NotionPageResult[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const body: Record<string, JsonValue> = {
-      filter: { timestamp: 'created_time', created_time: { after: since } },
-      sorts: [{ timestamp: 'created_time', direction: 'descending' }],
-      page_size: 100,
-    };
-    if (cursor) body.start_cursor = cursor;
-    const res = await http.post<QueryEnvelope>(url, { auth, headers: NOTION_HEADERS, body });
-    results.push(...(res.data.results ?? []));
-    if (!res.data.has_more || !res.data.next_cursor) return results;
-    cursor = res.data.next_cursor;
-  }
-  return results;
-}
-
 export const newPage = defineTrigger({
   type: NOTION_NEW_PAGE_TYPE,
   strategy: 'polling',
@@ -90,22 +61,41 @@ export const newPage = defineTrigger({
     properties: { Name: { title: [{ plain_text: 'Ada Lovelace' }] } },
     databaseId: '2f26ee68-df30-4251-aad4-8ddc420cba3d',
   },
-  async poll({ auth, props, http, lastPolledAt }): Promise<NotionPageEvent[]> {
-    // First activation: baseline the watermark, don't backfill existing pages.
-    if (!lastPolledAt) return [];
-
-    const since = new Date(Date.parse(lastPolledAt) - OVERLAP_MS).toISOString();
-    const results = await queryPagesSince(http, auth, props.databaseId, since);
-    return results
-      .filter((page): page is NotionPageResult & { id: string } => typeof page.id === 'string')
-      .map((page) => ({
-        id: page.id,
-        url: page.url ?? '',
-        createdTime: page.created_time ?? '',
-        lastEditedTime: page.last_edited_time ?? '',
-        properties: page.properties ?? {},
-        databaseId: props.databaseId,
-      }));
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<NotionPageEvent[]> {
+    const url = `${NOTION_API_BASE}/databases/${encodeURIComponent(props.databaseId)}/query`;
+    let cursor: string | null | undefined;
+    do {
+      const body: Record<string, JsonValue> = {
+        filter: { timestamp: 'created_time', created_time: { on_or_after: new Date(since).toISOString() } },
+        sorts: [{ timestamp: 'created_time', direction: 'ascending' }],
+        page_size: pages.size(100),
+      };
+      if (cursor) body.start_cursor = cursor;
+      const { data } = await http.post<QueryEnvelope>(url, {
+        auth,
+        headers: NOTION_HEADERS,
+        body,
+        idempotent: true,
+      });
+      yield (data.results ?? []).flatMap((page) =>
+        typeof page.id === 'string'
+          ? [
+              {
+                id: page.id,
+                url: page.url ?? '',
+                createdTime: page.created_time ?? '',
+                lastEditedTime: page.last_edited_time ?? '',
+                properties: page.properties ?? {},
+                databaseId: props.databaseId,
+              },
+            ]
+          : [],
+      );
+      cursor = data.has_more ? data.next_cursor : undefined;
+    } while (cursor);
   },
+  createdAt: (event) => Date.parse(event.createdTime),
+  // Notion gives a page's creation to the minute.
+  lagMs: OVERLAP_MS,
   dedupeKey: (event): string => event.id,
 });

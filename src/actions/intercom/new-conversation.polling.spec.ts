@@ -32,25 +32,30 @@ function searchResponse(): NormalizedResponse {
   };
 }
 
+/** A store past its first poll, shortly before the conversation. */
+async function primedStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', '2022-09-19T14:20:00.000Z');
+  await store.set('cursor', 1663597200);
+  return store;
+}
+
 describe('intercom.new_conversation — polling', () => {
-  it('self-baselines on the first poll: no search, no events, watermark persisted', async () => {
+  it('self-baselines on the first poll: no events, watermark persisted in seconds', async () => {
     const transport = new FakeTransport(() => searchResponse());
     const store = new MemoryStore();
 
     const first = await newConversation.runPoll({ auth: stubAuth(transport), props: {}, store });
 
     expect(first.events).toEqual([]);
-    expect(transport.requests).toHaveLength(0); // history is never backfilled as "new"
-    expect(await store.get('cursor')).toEqual(expect.any(Number));
+    const cursor = (await store.get<number>('cursor')) ?? 0;
+    expect(Math.abs(cursor - Date.now() / 1000)).toBeLessThan(60);
   });
 
   it('POSTs a created_at query sorted ascending, with the pinned API version', async () => {
     const transport = new FakeTransport(() => searchResponse());
     const auth = stubAuth(transport);
-    const store = new MemoryStore();
-
-    await newConversation.runPoll({ auth, props: {}, store }); // baseline poll
-    await newConversation.runPoll({ auth, props: {}, store }); // real search poll
+    await newConversation.runPoll({ auth, props: {}, store: await primedStore() });
 
     const sent = transport.requests[0];
     expect(sent?.method).toBe('POST');
@@ -61,10 +66,14 @@ describe('intercom.new_conversation — polling', () => {
       sort: { field: string; order: string };
       pagination: { per_page: number };
     };
-    expect(body.query.operator).toBe('AND');
-    expect(body.query.value[0]?.field).toBe('created_at');
-    expect(body.query.value[0]?.operator).toBe('>');
-    expect(typeof body.query.value[0]?.value).toBe('string'); // unix-seconds string
+    // A second before the cursor, as unix seconds in a string; `=` covers the day itself where dates compare by day.
+    expect(body.query).toEqual({
+      operator: 'OR',
+      value: [
+        { field: 'created_at', operator: '=', value: '1663597199' },
+        { field: 'created_at', operator: '>', value: '1663597199' },
+      ],
+    });
     // Monotonic pagination: ascending created_at, not the last_request_at DESC default.
     expect(body.sort).toEqual({ field: 'created_at', order: 'ascending' });
     expect(body.pagination.per_page).toBe(100);
@@ -73,9 +82,7 @@ describe('intercom.new_conversation — polling', () => {
   it('transforms a real conversation payload into a normalised event', async () => {
     const transport = new FakeTransport(() => searchResponse());
     const auth = stubAuth(transport);
-    const store = new MemoryStore();
-
-    await newConversation.runPoll({ auth, props: {}, store }); // baseline poll
+    const store = await primedStore();
     const result = await newConversation.runPoll({ auth, props: {}, store });
 
     expect(result.events).toEqual([
@@ -98,9 +105,7 @@ describe('intercom.new_conversation — polling', () => {
   it('dedupes by conversation id across polls', async () => {
     const transport = new FakeTransport(() => searchResponse());
     const auth = stubAuth(transport);
-    const store = new MemoryStore();
-
-    await newConversation.runPoll({ auth, props: {}, store }); // baseline poll
+    const store = await primedStore();
 
     const first = await newConversation.runPoll({ auth, props: {}, store });
     expect(first.events.map((e) => e.id)).toEqual(['1295']);

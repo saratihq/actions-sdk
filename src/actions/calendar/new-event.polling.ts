@@ -1,3 +1,4 @@
+import { cursorInBody, paginate } from '../../core/http/pagination';
 import { defineTrigger } from '../../core/trigger';
 import { type CalendarEvent, type EventDateTime, calendarAuth, calendarIdProp, eventsUrl } from './common';
 
@@ -13,8 +14,8 @@ const MAX_RESULTS = 250;
 /** Subtracted from the watermark to absorb clock skew; id-dedup makes the re-listed boundary a no-op. */
 const WATERMARK_OVERLAP_MS = 2 * 60 * 1000;
 
-/** Runaway guard on `nextPageToken` paging; the normal loop stops when the token runs out. */
-const MAX_PAGES = 50;
+/** The most pages one poll reads: 100,000 events changed since the last one. */
+const MAX_PAGES = 400;
 
 /** A normalised "new event" — the fields workflows branch on and template into. */
 export interface CalendarNewEvent {
@@ -84,37 +85,28 @@ export const newEvent = defineTrigger({
     organizer: 'organizer@example.com',
     attendees: ['guest@example.com'],
   },
-  async poll({ auth, props: p, http, store, lastPolledAt }): Promise<CalendarNewEvent[]> {
-    // First poll baselines to "now"; firing for the pre-existing backlog would flood the trigger.
-    if (!lastPolledAt) {
-      await store.set('lastPolledAt', new Date().toISOString());
-      return [];
-    }
-
+  async poll({ auth, props: p, http, lastPolledAt, pages, cut }): Promise<CalendarNewEvent[]> {
     // The floor for both the `updatedMin` query and the client-side creation filter.
-    const floorMs = Date.parse(lastPolledAt) - WATERMARK_OVERLAP_MS;
-    const updatedMin = new Date(floorMs).toISOString();
+    const floorMs = (lastPolledAt ? Date.parse(lastPolledAt) : Date.now()) - WATERMARK_OVERLAP_MS;
 
     // Page to exhaustion: with orderBy=updated the newest event is on the last page.
-    const items: CalendarEvent[] = [];
-    let pageToken: string | undefined;
-    let page = 0;
-    do {
-      const res = await http.get<EventsListResponse>(eventsUrl(p.calendarId), {
-        auth,
-        query: {
-          singleEvents: true,
-          showDeleted: false,
-          orderBy: 'updated',
-          updatedMin,
-          maxResults: MAX_RESULTS,
-          pageToken,
-        },
-      });
-      items.push(...(res.data.items ?? []));
-      pageToken = res.data.nextPageToken;
-      page += 1;
-    } while (pageToken && page < MAX_PAGES);
+    const items = await paginate<CalendarEvent>({
+      http,
+      auth,
+      url: eventsUrl(p.calendarId),
+      query: {
+        singleEvents: true,
+        showDeleted: false,
+        orderBy: 'updated',
+        updatedMin: new Date(floorMs).toISOString(),
+        maxResults: pages.size(MAX_RESULTS),
+      },
+      extractItems: (res) => (res.data as EventsListResponse).items ?? [],
+      nextPage: cursorInBody({ cursorPath: ['nextPageToken'], cursorParam: 'pageToken' }),
+      maxPages: MAX_PAGES * pages.share,
+      whenCut: cut,
+      anySize: true,
+    });
 
     // `updatedMin` filters on last-modified, so edits to old events come back too: keep only
     // events created at/after the floor. A missing `created` counts as new; id-dedup guards repeats.
@@ -123,6 +115,8 @@ export const newEvent = defineTrigger({
       .map(toEvent)
       .filter((e): e is CalendarNewEvent => e !== null);
   },
+  startsSilent: true,
+  createdAt: (event) => Date.parse(event.created ?? ''),
   /** Dedupe on the event id — an event edited after creation won't re-fire. */
   dedupeKey: (event): string => event.id,
 });

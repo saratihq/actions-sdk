@@ -22,6 +22,7 @@ export interface AsanaResource {
 /** An Asana task, trimmed to the fields reads and writes touch (Asana may omit any). */
 export interface AsanaTask {
   gid: string;
+  created_at?: string;
   name?: string;
   notes?: string;
   completed?: boolean;

@@ -25,45 +25,46 @@ const RECORDS_RESPONSE: NormalizedResponse = {
   },
 };
 
+/** A store as an earlier poll left it, before the items below were created. */
+async function primedStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', '2026-07-20T00:00:00.000Z');
+  return store;
+}
+
 describe('airtable.new_record polling trigger', () => {
-  it('baselines on first poll: no watermark yet, so it fires nothing and calls no network', async () => {
-    const transport = new FakeTransport(() => {
-      throw new Error('first poll must not call the network');
-    });
-    const result = await newRecord.runPoll({
-      auth: stubAuth(transport),
-      props: PROPS,
-      store: new MemoryStore(),
-    });
-    expect(result.events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
+    const transport = new FakeTransport(() => RECORDS_RESPONSE);
+    const store = new MemoryStore();
+    const before = Date.now();
+    const { events } = await newRecord.runPoll({ auth: stubAuth(transport), props: PROPS, store });
+
+    expect(events).toEqual([]);
+    expect(transport.requests).toHaveLength(1);
+    const formula = new URL(transport.requests[0]!.url).searchParams.get('filterByFormula') ?? '';
+    const from = /DATETIME_PARSE\('(\S+) (\S+)'/.exec(formula);
+    expect(Date.parse(`${from?.[1]}T${from?.[2]}Z`)).toBeGreaterThanOrEqual(before - 121_000);
+    expect(store.snapshot().seen).toEqual(['rec560UJdUtocSouk', 'recwPQt8bnbG0eLcm']);
   });
 
   it('after the baseline, reads records created since the watermark and normalises them', async () => {
-    const store = new MemoryStore();
-    // First (baseline) poll stamps `lastPolledAt`.
-    await newRecord.runPoll({
-      auth: stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: { records: [] } }))),
-      props: PROPS,
-      store,
-    });
-
+    const store = await primedStore();
     const transport = new FakeTransport(() => RECORDS_RESPONSE);
     const result = await newRecord.runPoll({ auth: stubAuth(transport), props: PROPS, store });
 
-    // Newest-first, trimmed to the normalised event shape.
+    // Oldest first, trimmed to the normalised event shape.
     expect(result.events).toEqual<AirtableRecordEvent[]>([
-      {
-        id: 'recwPQt8bnbG0eLcm',
-        createdTime: '2026-07-20T22:15:10.000Z',
-        fields: { Name: 'Alan Turing', Status: 'Done' },
-        baseId: 'appXYZ123',
-        tableId: 'Tasks',
-      },
       {
         id: 'rec560UJdUtocSouk',
         createdTime: '2026-07-20T21:03:48.000Z',
         fields: { Name: 'Ada Lovelace', Status: 'Todo' },
+        baseId: 'appXYZ123',
+        tableId: 'Tasks',
+      },
+      {
+        id: 'recwPQt8bnbG0eLcm',
+        createdTime: '2026-07-20T22:15:10.000Z',
+        fields: { Name: 'Alan Turing', Status: 'Done' },
         baseId: 'appXYZ123',
         tableId: 'Tasks',
       },
@@ -79,12 +80,7 @@ describe('airtable.new_record polling trigger', () => {
   });
 
   it('dedupes by record id — a record already emitted never fires twice', async () => {
-    const store = new MemoryStore();
-    await newRecord.runPoll({
-      auth: stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: { records: [] } }))),
-      props: PROPS,
-      store,
-    });
+    const store = await primedStore();
     const first = await newRecord.runPoll({
       auth: stubAuth(new FakeTransport(() => RECORDS_RESPONSE)),
       props: PROPS,
@@ -95,7 +91,7 @@ describe('airtable.new_record polling trigger', () => {
       props: PROPS,
       store,
     });
-    expect(first.events.map((e) => e.id)).toEqual(['recwPQt8bnbG0eLcm', 'rec560UJdUtocSouk']);
+    expect(first.events.map((e) => e.id)).toEqual(['rec560UJdUtocSouk', 'recwPQt8bnbG0eLcm']);
     expect(second.events).toEqual([]);
   });
 });

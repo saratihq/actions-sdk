@@ -50,17 +50,17 @@ describe('polling trigger (slack.new_channel)', () => {
     expect(third.events.map((c) => c.id)).toEqual(['C3']);
   });
 
-  it('dedupes against the full known-set even when the SDK LRU seen has evicted the id', async () => {
-    // C1 sits in the trigger's own uncapped known-set but has been evicted from the SDK's LRU `seen`.
+  it('dedupes against the known-set an earlier version kept', async () => {
     const store = new MemoryStore();
     await store.set('known_channel_ids', ['C1']);
     await store.set('seen', []);
+    await store.set('lastPolledAt', '2026-12-01T00:00:00.000Z');
     const transport = new FakeTransport(() => slackChannels([{ id: 'C1', name: 'general' }]));
     const result = await newChannel.runPoll({ auth: stubAuth(transport), props: {}, store });
     expect(result.events).toEqual([]);
   });
 
-  it('baselines the known-set + watermark on first poll, then records new keys in seen', async () => {
+  it('baselines the known-set + watermark on first poll, then records new keys in it', async () => {
     const store = new MemoryStore();
     await newChannel.runPoll({
       auth: stubAuth(new FakeTransport(() => slackChannels([{ id: 'C1', name: 'general' }]))),
@@ -68,12 +68,9 @@ describe('polling trigger (slack.new_channel)', () => {
       store,
     });
     const seeded = store.snapshot();
-    // Baseline poll: known-set + lastPolledAt are recorded, but nothing fires so `seen` stays empty.
     expect(seeded.known_channel_ids).toEqual(['C1']);
-    expect(seeded.seen).toEqual([]);
     expect(typeof seeded.lastPolledAt).toBe('string');
 
-    // A genuinely-new channel now fires and lands in the SDK's `seen`.
     await newChannel.runPoll({
       auth: stubAuth(
         new FakeTransport(() =>
@@ -86,9 +83,7 @@ describe('polling trigger (slack.new_channel)', () => {
       props: {},
       store,
     });
-    const after = store.snapshot();
-    expect(after.seen).toEqual(['C2']);
-    expect(after.known_channel_ids).toEqual(['C1', 'C2']);
+    expect(store.snapshot().known_channel_ids).toEqual(['C1', 'C2']);
   });
 });
 

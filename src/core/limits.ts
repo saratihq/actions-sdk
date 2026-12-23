@@ -58,6 +58,10 @@ export const inPieces = (pieces: number): string => `${pieces.toLocaleString('en
 export const answerTooLarge = (code: ActionErrorCode, message: string): ActionError =>
   new ActionError({ code, message, retryable: false, detail: { code: 'answer_too_large' } });
 
+/** Whether `err` refuses an answer for its size. */
+export const isAnswerTooLarge = (err: unknown): err is ActionError =>
+  err instanceof ActionError && (err.detail as { code?: unknown } | undefined)?.code === 'answer_too_large';
+
 /** An input a step refuses. */
 export const refused = (message: string, cause?: unknown): ActionError =>
   new ActionError({ code: 'invalid_input', message, retryable: false, cause });

@@ -27,28 +27,35 @@ const FILES_RESPONSE: NormalizedResponse = {
   },
 };
 
+/** A store as an earlier poll left it, before the items below were created. */
+async function primedStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.set('lastPolledAt', '2026-07-20T00:00:00.000Z');
+  return store;
+}
+
 describe('drive.new_file polling trigger', () => {
-  it('baselines on first poll: no watermark, fires nothing, no network call', async () => {
-    const transport = new FakeTransport(() => {
-      throw new Error('first poll must not call the network');
-    });
-    const result = await newFile.runPoll({
-      auth: stubAuth(transport),
-      props: PROPS,
-      store: new MemoryStore(),
-    });
-    expect(result.events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
+  it('the first poll only remembers what is there now: it starts nothing and reads no history', async () => {
+    const transport = new FakeTransport(() => ({
+      status: 200,
+      headers: {},
+      data: { files: [{ id: 'f1', createdTime: new Date().toISOString() }] },
+    }));
+    const store = new MemoryStore();
+    const before = Date.now();
+    const { events } = await newFile.runPoll({ auth: stubAuth(transport), props: PROPS, store });
+
+    expect(events).toEqual([]);
+    expect(transport.requests).toHaveLength(1);
+    const from = /createdTime >= '([^']+)'/.exec(
+      new URL(transport.requests[0]!.url).searchParams.get('q') ?? '',
+    );
+    expect(Date.parse(from?.[1] ?? '')).toBeGreaterThanOrEqual(before - 120_000);
+    expect(store.snapshot().seen).toEqual(['f1']);
   });
 
   it('after the baseline, lists files created since the watermark and normalises them', async () => {
-    const store = new MemoryStore();
-    await newFile.runPoll({
-      auth: stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: { files: [] } }))),
-      props: PROPS,
-      store,
-    });
-
+    const store = await primedStore();
     const transport = new FakeTransport(() => FILES_RESPONSE);
     const result = await newFile.runPoll({ auth: stubAuth(transport), props: PROPS, store });
 
@@ -66,22 +73,17 @@ describe('drive.new_file polling trigger', () => {
 
     // The read is a createdTime-scoped, folder-scoped Drive query.
     const q = decodeURIComponent(transport.requests[0]?.url ?? '').replace(/\+/g, ' ');
-    expect(q).toContain("createdTime > '");
+    expect(q).toContain("createdTime >= '");
     expect(q).toContain('trashed = false');
     expect(q).toContain("'0BwFolderId' in parents");
-    expect(q).toContain('orderBy=createdTime desc');
+    expect(q).toContain('orderBy=createdTime&');
     // Shared-drive files must fire the trigger too.
     expect(q).toContain('supportsAllDrives=true');
     expect(q).toContain('includeItemsFromAllDrives=true');
   });
 
   it('dedupes by file id — a file already emitted never fires twice', async () => {
-    const store = new MemoryStore();
-    await newFile.runPoll({
-      auth: stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: { files: [] } }))),
-      props: PROPS,
-      store,
-    });
+    const store = await primedStore();
     const first = await newFile.runPoll({
       auth: stubAuth(new FakeTransport(() => FILES_RESPONSE)),
       props: PROPS,

@@ -112,7 +112,8 @@ describe.each(LISTS)('$name over a long list', ({ cap, key, poll }) => {
     const store = new MemoryStore();
     await poll(ids(cap - 2), store);
     for (let n = cap - 1; n <= cap + 4; n += 1) expect(await poll(ids(n), store)).toEqual([`n${n - 1}`]);
-    expect(await poll([...ids(3, 90_000), ...ids(cap + 4)], store)).toEqual(ids(3, 90_000));
+    // New ones on top of what is known: the lowest is the oldest.
+    expect(await poll([...ids(3, 90_000), ...ids(cap + 4)], store)).toEqual(ids(3, 90_000).reverse());
     expect(await poll(ids(cap + 4), store)).toEqual([]);
   });
 
@@ -145,7 +146,9 @@ describe.each(LISTS)('$name over a long list', ({ cap, key, poll }) => {
     await poll(ids(cap - 200), store);
     const known = (await store.get<string[]>(key))!;
     expect(known).toHaveLength(cap - 200);
-    expect(await poll(ids(cap + 100), store)).toEqual(ids(300, cap - 200));
+    const started = [];
+    for (let check = 0; check < 4; check += 1) started.push(...(await poll(ids(cap + 100), store)));
+    expect(started).toEqual(ids(300, cap - 200));
   });
 
   it('refuses a list too long to keep track of, starts nothing and forgets nothing', async () => {

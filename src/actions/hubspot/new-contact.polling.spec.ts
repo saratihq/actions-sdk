@@ -45,10 +45,10 @@ const ALAN = {
   archived: false,
 };
 
-/** Overlap re-scan window (60s) subtracted from the watermark before it becomes `createdate GT`. */
+/** Overlap re-scan window (60s) subtracted from the watermark before it becomes `createdate GTE`. */
 const OVERLAP_MS = 60_000;
 /** A cursor watermark (epoch-millis) as the trigger persists it. */
-const CURSOR_MS = Date.parse('2024-01-17T21:00:00.000Z');
+const CURSOR_MS = Date.parse('2024-01-17T19:55:00.000Z');
 
 /** A store already past its first poll, so `poll` runs its normal bounded read instead of baselining. */
 async function primedStore(): Promise<MemoryStore> {
@@ -59,19 +59,23 @@ async function primedStore(): Promise<MemoryStore> {
 }
 
 describe('hubspot.new_contact — polling', () => {
-  it('baselines on the first poll: emits nothing and reads no history', async () => {
+  it('baselines on the first poll: emits nothing, and asks only for what the last minute holds', async () => {
     const transport = new FakeTransport(() => searchResponse([ADA, ALAN]));
     const store = new MemoryStore();
 
     const { events } = await newContact.runPoll({ auth: stubAuth(transport), props: {}, store });
 
     expect(events).toEqual([]);
-    expect(transport.requests).toHaveLength(0);
+    expect(transport.requests).toHaveLength(1);
+    const { filterGroups } = transport.requests[0]?.body as {
+      filterGroups: Array<{ filters: Array<{ value: string }> }>;
+    };
+    expect(Date.now() - Number(filterGroups[0]?.filters[0]?.value)).toBeLessThan(2 * OVERLAP_MS);
     expect(typeof store.snapshot().cursor).toBe('number');
     expect(typeof store.snapshot().lastPolledAt).toBe('string');
   });
 
-  it('queries createdate GT (watermark − 60s overlap) sorted ASCENDING against the CRM v3 search endpoint', async () => {
+  it('queries createdate GTE (watermark − 60s overlap) sorted ASCENDING against the CRM v3 search endpoint', async () => {
     const transport = new FakeTransport(() => searchResponse([ADA, ALAN]));
     await newContact.runPoll({ auth: stubAuth(transport), props: {}, store: await primedStore() });
 
@@ -85,7 +89,7 @@ describe('hubspot.new_contact — polling', () => {
     };
     const filter = body.filterGroups[0]?.filters[0];
     expect(filter?.propertyName).toBe('createdate');
-    expect(filter?.operator).toBe('GT');
+    expect(filter?.operator).toBe('GTE');
     // An epoch-millis STRING, a full 60s behind the watermark so a late-indexed contact is never dropped.
     expect(filter?.value).toBe(String(CURSOR_MS - OVERLAP_MS));
     expect(typeof filter?.value).toBe('string');
@@ -136,7 +140,7 @@ describe('hubspot.new_contact — polling', () => {
     ]);
   });
 
-  it('drains pages via paging.next.after up to the page cap', async () => {
+  it('reads on via paging.next.after until there is no next page', async () => {
     // First page carries a cursor; second page has none → drain stops after two calls.
     const transport = new FakeTransport((_req, i) =>
       i === 0 ? searchResponse([ADA], 'page2') : searchResponse([ALAN]),

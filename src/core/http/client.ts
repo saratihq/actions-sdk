@@ -287,6 +287,8 @@ function httpFailure(status: number, data: unknown, redact?: (text: string) => s
   };
 }
 
+const WEB_PAGE = /^\s*<(?:!doctype\s+html|html|head|body)\b/i;
+
 /** Pull a short message out of a provider error body when present, scrubbed before it is cut so no secret is cut in half. */
 function extractMessage(data: unknown, redact?: (text: string) => string): string {
   const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
@@ -295,6 +297,7 @@ function extractMessage(data: unknown, redact?: (text: string) => string): strin
       ? data
       : (record.message ?? record.error ?? record.error_description ?? record.detail);
   if (typeof candidate !== 'string' || candidate.length === 0) return '';
+  if (WEB_PAGE.test(candidate)) return ': the address answered with a web page, not with data';
   return `: ${scrubText(candidate, redact).slice(0, 200)}`;
 }
 

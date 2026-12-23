@@ -5,6 +5,9 @@ import { HttpClient } from './http/client';
 import { type CredentialScope, credentialScope, scopeHandle } from './http/credential-scope';
 import type { JsonValue } from './http/types';
 import { parseProps, type PropsSchema, type PropsValue } from './props';
+import { readBacklog } from './backlog';
+import { readList } from './list-polling';
+import { type Pages, readInPages } from './pages';
 import { SeenKeys } from './seen-keys';
 
 /** Minimal durable KV the runtime provides for dedup + cursor/watermark state. */
@@ -32,17 +35,57 @@ export interface PollingContext<TProps extends PropsSchema> {
   store: TriggerStore;
   /** ISO timestamp of the last successful poll; undefined on the first run. */
   lastPolledAt?: string;
+  /** The page size to ask for: pass `pages.size` the most the app allows. A poll whose answer is too large runs again with smaller ones. */
+  pages: Pages;
+  /** Call it with the number of items read when the app lists more than a poll reads. Those still come out, 100 a poll; then the trigger goes on from now, and the consumer hears that the others were left out. */
+  cut: (read: number) => void;
 }
 
-export interface PollingTriggerDefinition<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
+interface PollingBase<TProps extends PropsSchema, TItem> extends TriggerBase<TProps> {
   strategy: 'polling';
-  /** `poll` returns everything the list holds, however old, rather than what is recent. */
-  wholeList?: boolean;
-  /** Fetch candidate items (newest-relevant first); dedup happens in the SDK. */
-  poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
   /** Stable id per item so an item seen in a prior poll is not re-emitted. */
   dedupeKey(item: TItem): string;
 }
+
+/** Polls a list. Of more than 100 new items the oldest come first, and the rest in the next polls. */
+export interface ListTriggerDefinition<TProps extends PropsSchema, TItem> extends PollingBase<TProps, TItem> {
+  /** `poll` returns everything the list holds, however old, rather than what is new since `lastPolledAt`. */
+  wholeList?: boolean;
+  /** The first poll only remembers what is there, instead of returning it for the consumer to drop. */
+  startsSilent?: boolean;
+  /** Where, and how many, keys earlier versions of this trigger kept, if not 1,000 in `seen`. With a room of 0 every key is kept, up to 100,000. */
+  memory?: { name: string; room: number };
+  /** The time an item was created, in ms. Without it the order is the list's own. */
+  createdAt?(item: TItem): number;
+  /** Set where the list has its newest items first and they carry no time. */
+  newestFirst?: boolean;
+  /** Runs before each `poll`, to learn what a list that `poll` reads only in part already holds. What it saves is kept at once. */
+  learn?(ctx: PollingContext<TProps>): Promise<void>;
+  /** Fills in an item that is returned, for a list that gives little more than ids. */
+  load?(ctx: PollingContext<TProps>, item: TItem): Promise<TItem>;
+  /** Fetch every candidate since `lastPolledAt`; dedup happens in the SDK. What it saves in the store is kept once all of them were returned. */
+  poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
+}
+
+/** Polls items that carry the time they were created; each poll reads on from where the last one stopped, so a burst or a break loses nothing. */
+export interface BacklogTriggerDefinition<TProps extends PropsSchema, TItem> extends PollingBase<
+  TProps,
+  TItem
+> {
+  /** The items created at `since` (ms) or later, oldest first, a page at a time; read only as far as a poll needs. Earlier ones may come along and are skipped. */
+  pagesSince(ctx: PollingContext<TProps> & { since: number }): AsyncIterable<TItem[]>;
+  /** The time `pagesSince` sorts by, in ms. */
+  createdAt(item: TItem): number;
+  /** How long after its creation the app can take to list an item; a minute unless set. */
+  lagMs?: number;
+  /** Set where versions up to 0.4.2 saved the newest creation time in `cursor`, to go on from it; without it, a poll goes on from the time of the last one. */
+  cursor?: 'ms' | 's';
+  /** How far back versions up to 0.4.2 looked, if not `lagMs`; they are sure to remember no more. */
+  earlierLagMs?: number;
+}
+
+export type PollingTriggerDefinition<TProps extends PropsSchema, TItem> =
+  ListTriggerDefinition<TProps, TItem> | BacklogTriggerDefinition<TProps, TItem>;
 
 export interface PollInput {
   auth: AuthHandle;
@@ -54,16 +97,17 @@ export interface PollInput {
 export interface PollResult<TItem> {
   events: TItem[];
   polledAt: string;
+  /** Whether more events wait in the app for the next poll. */
+  more: boolean;
+  /** Set when the app listed more at once than a poll reads: how many were read. New ones after them were left out for good. */
+  leftOutAfter?: number;
 }
 
-export interface PollingTrigger<TProps extends PropsSchema, TItem> extends PollingTriggerDefinition<
-  TProps,
-  TItem
-> {
+export type PollingTrigger<TProps extends PropsSchema, TItem> = PollingTriggerDefinition<TProps, TItem> & {
   /** Poll once: validate props, fetch, dedupe against the store, advance the watermark. */
   runPoll(input: PollInput): Promise<PollResult<TItem>>;
   toManifest(): ManifestEntry;
-}
+};
 
 // ─── webhook ───
 
@@ -199,20 +243,12 @@ async function unseen<TItem>(
   store: TriggerStore,
   items: TItem[],
   keyOf: (item: TItem) => string,
-  wholeList = false,
 ): Promise<TItem[]> {
   const seen = await SeenKeys.load(store);
   const keys = items.map(keyOf);
-  const taken = new Set<string>();
-  const fresh = items.filter((_, index) => {
-    const key = keys[index] as string;
-    if (taken.has(key) || seen.has(key)) return false;
-    taken.add(key);
-    return true;
-  });
-  const known = wholeList && seen.forgotPartOf(keys);
+  const fresh = seen.firstUnseen(keys).map((index) => items[index] as TItem);
   await seen.remember(keys);
-  return known ? [] : fresh;
+  return fresh;
 }
 
 async function scrubbed<T>(auth: AuthHandle, work: () => T | Promise<T>): Promise<T> {
@@ -236,18 +272,25 @@ function buildPollingTrigger<TProps extends PropsSchema, TItem>(
         const http = input.http ?? new HttpClient();
         const lastPolledAt = await input.store.get<string>('lastPolledAt');
         const auth = scopeHandle(scope, input.auth);
-        const items = await def.poll({
-          auth,
-          props,
-          http,
-          store: input.store,
-          ...(lastPolledAt ? { lastPolledAt } : {}),
+        const startedAt = Date.now();
+        let read: number | undefined;
+        const { events, more, place } = await readInPages((pages) => {
+          read = undefined;
+          const ctx = {
+            auth,
+            props,
+            http,
+            store: input.store,
+            pages,
+            cut: (items: number): void => void (read = items),
+            ...(lastPolledAt ? { lastPolledAt } : {}),
+          };
+          return 'pagesSince' in def ? readBacklog(def, ctx) : readList(def, ctx);
         });
-
-        const fresh = await unseen(input.store, items, def.dedupeKey.bind(def), def.wholeList);
-        const polledAt = new Date().toISOString();
+        const polledAt = new Date(place ?? startedAt).toISOString();
         await input.store.set('lastPolledAt', polledAt);
-        return { events: fresh, polledAt };
+        const leftOut = read !== undefined && lastPolledAt !== undefined && !more;
+        return { events, polledAt, more, ...(leftOut ? { leftOutAfter: read } : {}) };
       });
     },
     toManifest: manifest,

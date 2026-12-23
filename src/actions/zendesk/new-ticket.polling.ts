@@ -7,8 +7,10 @@ export const NEW_TICKET_TYPE = 'zendesk.new_ticket';
 
 /** Zendesk requires `start_time` to be more than one minute in the past; seed two minutes back to be safe. */
 const START_LOOKBACK_SEC = 120;
-/** Per-poll page cap — the persisted cursor resumes the drain on the next poll. */
-const MAX_PAGES = 10;
+/** Per-poll page cap, with room below Zendesk's 10 requests a minute — the persisted cursor resumes the drain on the next poll. */
+const MAX_PAGES = 5;
+/** The most tickets in one page. */
+const PAGE_SIZE = 1000;
 
 /** A normalised new-ticket event — trimmed to the fields workflows use. */
 export interface ZendeskTicketEvent {
@@ -68,7 +70,7 @@ export const newTicket = defineTrigger({
     tags: ['enterprise', 'other_tag'],
     createdAt: '2024-01-17T19:55:04Z',
   },
-  async poll({ auth, props, http, store }): Promise<ZendeskTicketEvent[]> {
+  async poll({ auth, props, http, store, pages }): Promise<ZendeskTicketEvent[]> {
     const url = `${zendeskBaseUrl(props.subdomain)}/incremental/tickets/cursor.json`;
     const cursor = await store.get<string>('cursor');
     let startedAt = await store.get<number>('startedAt');
@@ -83,11 +85,15 @@ export const newTicket = defineTrigger({
       query = { cursor };
     }
 
-    const collected: ZendeskTicket[] = [];
+    const started = startedAt ?? 0;
+    const per_page = pages.size(PAGE_SIZE);
+    const created: ZendeskTicketEvent[] = [];
     let nextCursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const res = await http.get<ZendeskIncrementalResponse>(url, { auth, query });
-      collected.push(...(res.data.tickets ?? []));
+      const res = await http.get<ZendeskIncrementalResponse>(url, { auth, query: { ...query, per_page } });
+      // Incremental returns created OR updated tickets — keep only genuinely new ones.
+      const tickets = (res.data.tickets ?? []).filter((t) => toSeconds(t.created_at) >= started);
+      created.push(...tickets.map(toEvent));
       const after = res.data.after_cursor ?? undefined;
       if (after !== undefined) nextCursor = after;
       if (res.data.end_of_stream || after === undefined) break;
@@ -95,9 +101,7 @@ export const newTicket = defineTrigger({
     }
 
     if (nextCursor !== undefined) await store.set('cursor', nextCursor);
-    const started = startedAt ?? 0;
-    // Incremental returns created OR updated tickets — keep only genuinely new ones.
-    return collected.filter((t) => toSeconds(t.created_at) >= started).map(toEvent);
+    return created;
   },
   dedupeKey: (event): string => String(event.id),
 });

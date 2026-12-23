@@ -6,11 +6,8 @@ import { INTERCOM_API_BASE, INTERCOM_HEADERS, intercomAuth } from './common';
 export const NEW_CONVERSATION_TYPE = 'intercom.new_conversation';
 
 const SEARCH_URL = `${INTERCOM_API_BASE}/conversations/search`;
-/** Re-scan window on the watermark; boundary correctness comes from id-dedup, not this (Intercom day-rounds dates). */
-const OVERLAP_SEC = 2;
 const PER_PAGE = 100;
-/** Per-poll page cap — bounds work; the watermark advances so a burst drains across polls. */
-const MAX_PAGES = 10;
+const LAG_MS = 5 * 60_000;
 
 /** A normalised new-conversation event — trimmed to the fields workflows use. */
 export interface IntercomConversationEvent {
@@ -87,52 +84,40 @@ export const newConversation = defineTrigger({
     authorName: 'John Smith',
     authorEmail: 'customer@example.com',
   },
-  async poll({ auth, http, store, lastPolledAt }): Promise<IntercomConversationEvent[]> {
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    // First poll ever (no `lastPolledAt`): baseline the watermark and emit nothing, so history isn't delivered as new.
-    if (lastPolledAt === undefined) {
-      await store.set('cursor', nowSec);
-      return [];
-    }
-
-    const stored = await store.get<number>('cursor');
-    const baseSec = stored ?? nowSec;
-    const sinceSec = Math.max(0, baseSec - OVERLAP_SEC);
-    let maxCreated = baseSec;
+  async *pagesSince({ auth, http, since, pages }): AsyncGenerator<IntercomConversationEvent[]> {
+    const sinceSec = String(Math.floor(since / 1000));
     let startingAfter: string | undefined;
-    const collected: IntercomConversation[] = [];
-
-    for (let page = 0; page < MAX_PAGES; page += 1) {
-      const pagination: Record<string, JsonValue> = { per_page: PER_PAGE };
+    do {
+      const pagination: Record<string, JsonValue> = { per_page: pages.size(PER_PAGE) };
       if (startingAfter !== undefined) pagination.starting_after = startingAfter;
       const body: Record<string, JsonValue> = {
+        // Where Intercom compares dates by day, `>` starts with the next day and `=` is the whole day itself.
         query: {
-          operator: 'AND',
-          // Intercom's date operand is a string (docs); day-rounded on compare.
-          value: [{ field: 'created_at', operator: '>', value: String(sinceSec) }],
+          operator: 'OR',
+          value: [
+            { field: 'created_at', operator: '=', value: sinceSec },
+            { field: 'created_at', operator: '>', value: sinceSec },
+          ],
         },
-        // Must stay ascending: the last_request_at DESC default reorders pages and can skip a new conversation.
         sort: { field: 'created_at', order: 'ascending' },
         pagination,
       };
-      const res = await http.post<IntercomConversationSearchResponse>(SEARCH_URL, {
+      const { data } = await http.post<IntercomConversationSearchResponse>(SEARCH_URL, {
         auth,
         headers: INTERCOM_HEADERS,
         body,
+        idempotent: true,
       });
-      const results = res.data.conversations ?? [];
-      collected.push(...results);
-      for (const c of results) {
-        if (typeof c.created_at === 'number' && c.created_at > maxCreated) maxCreated = c.created_at;
-      }
-      const next = res.data.pages?.next?.starting_after;
-      if (!next || results.length === 0) break;
-      startingAfter = next;
-    }
-
-    await store.set('cursor', maxCreated);
-    return collected.map(toEvent);
+      const results = data.conversations ?? [];
+      yield results.map(toEvent);
+      startingAfter = results.length > 0 ? data.pages?.next?.starting_after : undefined;
+    } while (startingAfter);
   },
+  // Intercom doesn't say how long its search takes to list a new conversation.
+  lagMs: LAG_MS,
+  cursor: 's',
+  // Up to 0.4.2 it asked for what is later than two seconds before its cursor, in whole seconds.
+  earlierLagMs: 1_000,
+  createdAt: (event): number => event.createdAt * 1000,
   dedupeKey: (event): string => event.id,
 });

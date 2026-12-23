@@ -6,14 +6,18 @@ import { withEnv } from '../testing/loopback-server';
 import { MemoryStore } from '../testing/memory-store';
 import { newRecord } from './airtable';
 import { newTask as newAsanaTask } from './asana';
+import { newEvent } from './calendar';
 import { newFile } from './drive';
 import { listFolder } from './dropbox';
 import { listIssues as listGithubIssues } from './github';
+import { newEmail } from './gmail';
 import { searchContacts } from './hubspot';
 import { listIssues } from './linear';
+import { newSubscriber } from './mailchimp';
 import { queryDatabase } from './notion';
 import { newChannel } from './slack';
 import { newTask as newTodoistTask } from './todoist';
+import { newRecording } from './zoom';
 
 describe('actions with a page loop of their own', () => {
   it.each([
@@ -131,6 +135,7 @@ describe('triggers that poll page by page', () => {
       const store = new MemoryStore();
       await store.set('lastPolledAt', '2020-01-01T00:00:00.000Z');
       await store.set('known_channel_ids', []);
+      await store.set('createdSince', 0);
 
       const poll = await withEnv({ [STEP_OUTPUT_ENV]: '1000' }, () =>
         trigger.runPoll({ auth: stubAuth(transport), props, store }),
@@ -140,4 +145,50 @@ describe('triggers that poll page by page', () => {
       expect(await store.get('lastPolledAt')).toBe(poll.polledAt);
     },
   );
+
+  it.each<
+    [string, number, { runPoll(input: PollInput): Promise<PollResult<unknown>> }, Record<string, JsonValue>]
+  >([
+    ['airtable', 250, newRecord, { baseId: 'b', tableId: 't' }],
+    ['asana', 250, newAsanaTask, { project: 'p' }],
+    ['calendar', 400, newEvent, { calendarId: 'c' }],
+    ['gmail', 200, newEmail, {}],
+    ['mailchimp', 100, newSubscriber, { serverPrefix: 'us6', listId: 'l' }],
+    ['zoom', 100, newRecording, {}],
+  ])('goes on from now when an app lists more than a check reads: %s', async (...args) => {
+    const [, most, trigger, props] = args;
+    const item = {
+      ...{
+        id: 'one',
+        gid: 'one',
+        uuid: 'one',
+        name: 'One',
+        fields: {},
+        timestamp_opt: '2026-07-20T21:03:48Z',
+      },
+      ...{ createdTime: '2026-07-20T21:03:48.000Z', internalDate: '1784412011000' },
+    };
+    const meeting = { uuid: 'one', id: 1, recording_files: [{ id: 'f', status: 'completed' }] };
+    // Every page names another one.
+    const transport = new FakeTransport((_request, page) => ({
+      status: 200,
+      headers: {},
+      data: {
+        ...item,
+        ...{ records: [item], data: [item], items: [item], messages: [item], members: [item] },
+        ...{ meetings: [meeting], total_items: 1_000_000 },
+        ...{ offset: `p${page}`, nextPageToken: `p${page}`, next_page_token: `p${page}` },
+        next_page: { offset: `p${page}` },
+      },
+    }));
+    const store = new MemoryStore();
+    await store.set('lastPolledAt', '2020-01-01T00:00:00.000Z');
+    await store.set('createdSince', 0);
+
+    const poll = await trigger.runPoll({ auth: stubAuth(transport), props, store });
+    expect(poll).toMatchObject({ more: false, leftOutAfter: most });
+    expect(poll.events).toHaveLength(1);
+    expect(await store.get('lastPolledAt')).toBe(poll.polledAt);
+    expect(Date.parse(poll.polledAt)).toBeGreaterThan(Date.now() - 60_000);
+  });
 });

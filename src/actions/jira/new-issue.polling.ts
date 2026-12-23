@@ -2,11 +2,11 @@ import { defineTrigger } from '../../core/trigger';
 import { shortText } from '../../core/props';
 import { instanceUrlProp, jiraAuth, jiraJson, resolveJiraBase } from './common';
 
-/** Polling trigger — fires for each newly created Jira issue (newest-first JQL head, deduped by id). */
+/** Polling trigger — fires for each newly created Jira issue, the oldest first, deduped by id. */
 export const NEW_ISSUE_TYPE = 'jira.new_issue';
 
-/** Head-of-list window sampled per poll — new issues sort to the top. */
-const POLL_WINDOW = 50;
+const PAGE_SIZE = 100;
+const MINUTE_MS = 60_000;
 
 /** The issue fields requested back — trimmed to what workflows use. */
 const ISSUE_FIELDS = 'summary,status,issuetype,priority,assignee,created,project';
@@ -29,19 +29,41 @@ export interface JiraIssueEvent {
 
 /** The Jira search response envelope (the relevant fields). */
 interface JiraSearchResponse {
-  issues?: Array<{
-    id?: string;
-    key?: string;
-    fields?: {
-      summary?: string;
-      created?: string;
-      status?: { name?: string } | null;
-      issuetype?: { name?: string } | null;
-      priority?: { name?: string } | null;
-      assignee?: { displayName?: string } | null;
-      project?: { key?: string } | null;
-    };
-  }>;
+  issues?: JiraIssue[];
+  /** Missing on the last page. */
+  nextPageToken?: string;
+}
+
+interface JiraIssue {
+  id?: string;
+  key?: string;
+  fields?: {
+    summary?: string;
+    created?: string;
+    status?: { name?: string } | null;
+    issuetype?: { name?: string } | null;
+    priority?: { name?: string } | null;
+    assignee?: { displayName?: string } | null;
+    project?: { key?: string } | null;
+  };
+}
+
+function toEvent(issue: JiraIssue): JiraIssueEvent[] {
+  if (typeof issue.id !== 'string') return [];
+  const f = issue.fields ?? {};
+  return [
+    {
+      id: issue.id,
+      key: issue.key ?? '',
+      summary: f.summary ?? '',
+      ...(f.status?.name ? { status: f.status.name } : {}),
+      ...(f.issuetype?.name ? { issueType: f.issuetype.name } : {}),
+      ...(f.priority?.name ? { priority: f.priority.name } : {}),
+      ...(f.assignee?.displayName ? { assignee: f.assignee.displayName } : {}),
+      ...(f.created ? { created: f.created } : {}),
+      ...(f.project?.key ? { projectKey: f.project.key } : {}),
+    },
+  ];
 }
 
 /** Escape a JQL string literal (double-quote and backslash). */
@@ -74,31 +96,26 @@ export const newIssue = defineTrigger({
     created: '2025-01-24T14:32:18.076+0000',
     projectKey: 'ENG',
   },
-  async poll({ auth, props, http }): Promise<JiraIssueEvent[]> {
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<JiraIssueEvent[]> {
     const base = await resolveJiraBase(http, auth, props.instanceUrl);
     const scope = props.projectKey ? `project = "${jqlLiteral(props.projectKey)}" AND ` : '';
-    const jql = `${scope}created >= "-1d" ORDER BY created DESC`;
-    const res = await http.get<JiraSearchResponse>(`${base}/search/jql`, {
-      auth,
-      query: { jql, fields: ISSUE_FIELDS, maxResults: POLL_WINDOW },
-    });
-    const events: JiraIssueEvent[] = [];
-    for (const issue of jiraJson(res).issues ?? []) {
-      if (typeof issue.id !== 'string') continue;
-      const f = issue.fields ?? {};
-      events.push({
-        id: issue.id,
-        key: issue.key ?? '',
-        summary: f.summary ?? '',
-        ...(f.status?.name ? { status: f.status.name } : {}),
-        ...(f.issuetype?.name ? { issueType: f.issuetype.name } : {}),
-        ...(f.priority?.name ? { priority: f.priority.name } : {}),
-        ...(f.assignee?.displayName ? { assignee: f.assignee.displayName } : {}),
-        ...(f.created ? { created: f.created } : {}),
-        ...(f.project?.key ? { projectKey: f.project.key } : {}),
+    // Counted back from now: a date in JQL is read in the time zone of the account's profile.
+    const minutes = Math.ceil((Date.now() - since) / MINUTE_MS) + 1;
+    const jql = `${scope}created >= "-${minutes}m" ORDER BY created ASC`;
+    let nextPageToken: string | undefined;
+    do {
+      const res = await http.get<JiraSearchResponse>(`${base}/search/jql`, {
+        auth,
+        query: { jql, fields: ISSUE_FIELDS, maxResults: pages.size(PAGE_SIZE), nextPageToken },
       });
-    }
-    return events;
+      const page = jiraJson(res);
+      yield (page.issues ?? []).flatMap(toEvent);
+      nextPageToken = page.nextPageToken;
+    } while (nextPageToken);
   },
+  createdAt: (issue) => Date.parse(issue.created ?? ''),
+  // Jira's search can show an issue some time after it was created.
+  lagMs: 60 * MINUTE_MS,
+  earlierLagMs: 2 * MINUTE_MS,
   dedupeKey: (issue) => issue.id,
 });

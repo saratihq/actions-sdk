@@ -29,6 +29,16 @@ function unpack({ packed }: PackedKeys): Set<string> {
   return keys;
 }
 
+/** Throws for a list of more different items than a trigger can keep track of. */
+export function refuseTooLong(items: number): void {
+  if (items <= MAX_TRACKED) return;
+  throw new ActionError({
+    code: 'invalid_input',
+    message: `this list holds ${items.toLocaleString('en-US')} items, more than the ${MAX_TRACKED.toLocaleString('en-US')} a trigger can keep track of. Use a shorter list or a smaller range.`,
+    retryable: false,
+  });
+}
+
 /** The keys of the items a trigger already knows: always every one its list held at the last poll, then earlier ones while there is room. */
 export class SeenKeys {
   private constructor(
@@ -57,6 +67,18 @@ export class SeenKeys {
     return this.keys.has(this.packed ? pack(key) : key);
   }
 
+  /** Where in `list` each key stands for the first time that isn't remembered yet. */
+  firstUnseen(list: string[]): number[] {
+    const taken = new Set<string>();
+    const found: number[] = [];
+    for (const [index, key] of list.entries()) {
+      if (taken.has(key) || this.has(key)) continue;
+      taken.add(key);
+      found.push(index);
+    }
+    return found;
+  }
+
   /** Whether an earlier version forgot part of a list as long as `list`, so what is missing here may be old. */
   forgotPartOf(list: string[]): boolean {
     return !this.whole && list.length > this.plainRoom;
@@ -65,13 +87,7 @@ export class SeenKeys {
   /** Remembers every key of `list` and keeps the earlier ones, so a list that comes back empty or cut short costs nothing. Written only when it changes. */
   async remember(list: string[]): Promise<void> {
     const current = new Set(list);
-    if (current.size > MAX_TRACKED) {
-      throw new ActionError({
-        code: 'invalid_input',
-        message: `this list holds ${current.size.toLocaleString('en-US')} items, more than the ${MAX_TRACKED.toLocaleString('en-US')} a trigger can keep track of. Use a shorter list or a smaller range.`,
-        retryable: false,
-      });
-    }
+    refuseTooLong(current.size);
     if (this.stored && this.whole && list.every((key) => this.has(key))) return;
 
     const packed = this.packed || current.size >= this.plainRoom;

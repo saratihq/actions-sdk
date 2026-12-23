@@ -30,6 +30,8 @@ export interface PaginateOptions<TItem> {
   maxItems?: number;
   /** Hard safety cap on page fetches; a runaway cursor throws rather than looping forever. */
   maxPages?: number;
+  /** For a trigger's poll, its `cut`: called with the number of items read once `maxPages` were, which are then returned instead of refused. */
+  whenCut?: (read: number) => void;
   /** For a trigger's poll: the pages may hold any size together, since a refused poll would be refused again every time. */
   anySize?: boolean;
 }
@@ -45,6 +47,10 @@ export async function paginate<TItem>(options: PaginateOptions<TItem>): Promise<
 
   for (let page = 0; ; page += 1) {
     if (page >= maxPages) {
+      if (options.whenCut) {
+        options.whenCut(collected.length);
+        return collected;
+      }
       throw new ActionError({
         code: 'pagination_limit',
         message: `pagination exceeded ${maxPages} pages — aborting to avoid an unbounded loop`,

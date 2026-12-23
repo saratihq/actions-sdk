@@ -17,9 +17,9 @@ export const newStory = defineTrigger({
   auth: none,
   props: { topic: shortText({ label: 'Topic' }) },
   strategy: 'polling',
-  // ctx: { auth, props, http, store, lastPolledAt? } — use lastPolledAt to bound the query.
+  // ctx: { auth, props, http, store, pages, lastPolledAt? } — use lastPolledAt to bound the query.
   async poll({ props, http }) {
-    return fetchStories(http, props.topic); // newest-relevant first
+    return fetchStories(http, props.topic);
   },
   // Stable id per item, so one seen in a prior poll isn't re-emitted.
   dedupeKey: (story) => String(story.id),
@@ -27,14 +27,49 @@ export const newStory = defineTrigger({
 ```
 
 A consumer runs one cycle with `runPoll({ auth, props, store })` and gets back only the new events
-plus the advanced watermark.
+plus the advanced watermark. One cycle returns at most 100 of them, the oldest first, and says in `more`
+whether others wait; the next cycles return those. Tell the SDK which are the oldest: give `createdAt`, or
+`newestFirst: true` where the app lists the newest first and gives no time. Read every page: an item that
+is cut off is never seen. If there has to be a limit, pass `whenCut: cut` to `paginate` with `maxPages`, or
+call `cut` yourself: what was read still comes out, then the trigger goes on from now, and `leftOutAfter`
+tells the consumer that some were left out. A thrown error would come back at every cycle. Where the list gives little more than ids, fill in each returned item with `load`.
+With `startsSilent: true` the first cycle only remembers what is there; read from now on in it.
+
+Ask for pages with `pages.size(100)`, 100 being the most the app allows. When an answer is too large to
+read, the cycle runs again with pages half that size, down to a single item.
+
+When the items carry the time they were created and the app can sort by it, give `pagesSince` instead
+of `poll`, so that an import or a week offline loses nothing:
+
+```ts
+  // Items created at `since` (ms) or later, oldest first, one page per `yield`.
+  async *pagesSince({ http, auth, since, pages }) {
+    let after: string | undefined;
+    do {
+      const page = await listContacts(http, auth, { since, after, limit: pages.size(100) });
+      yield page.contacts;
+      after = page.next;
+    } while (after);
+  },
+  createdAt: (contact) => Date.parse(contact.createdAt), // the time the pages are sorted by
+  dedupeKey: (contact) => contact.id,
+```
+
+It reads no further than 100 new events take, and goes on from there. The first cycle only remembers what
+is there. `since` lies a minute before the last cycle, since an app can list an item late: set `lagMs`
+where it takes longer. Items from before `since` may come along; they are skipped.
 
 When `poll` returns everything a list holds, however old (a sheet, a feed, every task), set
 `wholeList: true` and read every page: with `maxItems`, items after that number would never be seen.
 The SDK then remembers every item the list holds, up to 100,000, and refuses a longer list with a
 reason. It keeps items that left the list too, up to 1,000 in all while the list is shorter than
-that, so a list that once comes back empty or cut short starts nothing old. A trigger that keeps a
-set of its own uses `SeenKeys` (`src/core/seen-keys.ts`), never a list cut to a length.
+that, so a list that once comes back empty or cut short starts nothing old. Without `createdAt`, new
+items come in the list's order, or from the bottom up where the list puts them on top.
+
+When a list can only be narrowed to what changed, an old item that is edited looks like a new one. Then
+read it once in `learn`, which runs before `poll`: remember every key with `SeenKeys`, note in `store`
+that it's done, and give `memory: { name: 'seen', room: 0 }`, so that no key is forgotten. See
+`src/actions/asana/new-task.polling.ts`.
 
 ## Webhook triggers
 

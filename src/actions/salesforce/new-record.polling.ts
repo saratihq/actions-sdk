@@ -12,10 +12,9 @@ import {
 /** Polling trigger (`salesforce.new_record`) — fires when a record of a chosen SObject is created, via a SOQL `CreatedDate` since-cursor poll. */
 export const NEW_RECORD_TYPE = 'salesforce.new_record';
 
-/** Seconds re-scanned each poll so a same-second-as-watermark record is never missed (id-dedup drops the re-emit). */
-const OVERLAP_MS = 2_000;
-/** Rows per poll; forward progress (ASC + advancing watermark) drains a larger backlog across polls. */
-const POLL_LIMIT = 200;
+/** A record shows up when its transaction ends but carries the time it was inserted, minutes earlier in a long import. */
+const LAG_MS = 300_000;
+const PAGE_LIMIT = 200;
 /** SObject/field identifiers must be safe to interpolate into SOQL — Salesforce API names are `[A-Za-z0-9_]`, with `.` for relationships. */
 const IDENTIFIER_RE = /^[A-Za-z0-9_.]+$/;
 
@@ -96,7 +95,8 @@ export const newRecord = defineTrigger({
       CreatedDate: '2024-01-17T19:55:04.000+0000',
     },
   },
-  async poll({ auth, props, http, store }): Promise<SalesforceRecordEvent[]> {
+  lagMs: LAG_MS,
+  async *pagesSince({ auth, props, http, since, pages }): AsyncGenerator<SalesforceRecordEvent[]> {
     const sobject = assertIdentifier(props.sobject, 'object');
     const extra = (props.fields ?? '')
       .split(',')
@@ -105,29 +105,30 @@ export const newRecord = defineTrigger({
       .map((f) => assertIdentifier(f, 'field'));
     const selected = ['Id', 'CreatedDate', ...extra];
     const selectClause = [...new Set(selected)].join(', ');
+    const url = `${salesforceBaseUrl(props.instanceUrl, props.apiVersion ?? 'v58.0')}/query`;
 
-    const stored = await store.get<number>('cursor');
-    const nowMs = Date.now();
-    // First poll: watermark = now, so history is never backfilled as "new".
-    const sinceMs = stored === undefined ? nowMs : Math.max(0, stored - OVERLAP_MS);
-    const soql =
-      `SELECT ${selectClause} FROM ${sobject} ` +
-      `WHERE CreatedDate > ${toSoqlLiteral(sinceMs)} ORDER BY CreatedDate ASC LIMIT ${POLL_LIMIT}`;
+    const limit = pages.size(PAGE_LIMIT);
+    let after = '';
+    for (;;) {
+      const soql =
+        `SELECT ${selectClause} FROM ${sobject} WHERE CreatedDate >= ${toSoqlLiteral(since)}${after} ` +
+        `ORDER BY CreatedDate ASC, Id ASC LIMIT ${limit}`;
+      const res = await http.get<SalesforceQueryResult<SalesforceRecordRow>>(url, {
+        auth,
+        query: { q: soql },
+      });
+      const records = res.data.records ?? [];
+      yield records.map((r) => toEvent(r, sobject));
 
-    const res = await http.get<SalesforceQueryResult<SalesforceRecordRow>>(
-      `${salesforceBaseUrl(props.instanceUrl, props.apiVersion ?? 'v58.0')}/query`,
-      { auth, query: { q: soql } },
-    );
-    const records = res.data.records ?? [];
-
-    let maxCreated = stored ?? nowMs;
-    for (const r of records) {
-      const ms = Date.parse(r.CreatedDate ?? '');
-      if (!Number.isNaN(ms) && ms > maxCreated) maxCreated = ms;
+      const last = records.at(-1);
+      const lastMs = Date.parse(last?.CreatedDate ?? '');
+      if (records.length < limit || !last?.Id || Number.isNaN(lastMs)) return;
+      const at = toSoqlLiteral(lastMs);
+      after = ` AND (CreatedDate > ${at} OR (CreatedDate = ${at} AND Id > '${assertIdentifier(last.Id, 'record id')}'))`;
     }
-    await store.set('cursor', maxCreated);
-
-    return records.map((r) => toEvent(r, sobject));
   },
+  cursor: 'ms',
+  earlierLagMs: 2_000,
+  createdAt: (event): number => Date.parse(event.createdDate),
   dedupeKey: (event): string => event.id,
 });
