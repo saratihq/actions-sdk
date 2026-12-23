@@ -1,5 +1,7 @@
-import { defineTrigger } from '../../core/trigger';
+import { SeenKeys } from '../../core/seen-keys';
+import { defineTrigger, type PollingContext } from '../../core/trigger';
 import { paginate, cursorInBody } from '../../core/http/pagination';
+import type { QueryValue } from '../../core/http/types';
 import { ASANA_API_BASE, type AsanaTask, asanaAuth, projectProp } from './common';
 
 /**
@@ -14,6 +16,37 @@ const TASK_FIELDS = 'name,created_at,completed,permalink_url,assignee.name';
 
 /** Runaway guard on the paging: 25,000 tasks changed since the last poll. */
 const MAX_PAGES = 250;
+
+/** The most tasks to know from the start: 50 requests, a third of what Asana's free plan allows in a minute. */
+const MAX_KNOWN = 5_000;
+
+/** Every key is kept: a task forgotten here would start a run once it is edited. */
+const MEMORY = { name: 'seen', room: 0 };
+
+/** Set once the project was read: only tasks created from this time (ms) on start a run; 0 where every task in it is known. */
+const CREATED_SINCE_KEY = 'createdSince';
+
+/** How long after a change Asana can take to list it. */
+const LAG_MS = 60_000;
+
+const created = (task: AsanaTask): number => Date.parse(task.created_at ?? '') || 0;
+
+function readTasks(
+  { http, auth }: Pick<PollingContext<never>, 'http' | 'auth'>,
+  query: Record<string, QueryValue>,
+  most: { maxPages: number; maxItems?: number },
+): Promise<AsanaTask[]> {
+  return paginate<AsanaTask>({
+    http,
+    auth,
+    url: `${ASANA_API_BASE}/tasks`,
+    query,
+    extractItems: (res) => (res.data as { data?: AsanaTask[] }).data ?? [],
+    nextPage: cursorInBody({ cursorPath: ['next_page', 'offset'], cursorParam: 'offset' }),
+    anySize: true,
+    ...most,
+  });
+}
 
 export const newTask = defineTrigger({
   type: NEW_TASK_TYPE,
@@ -32,28 +65,39 @@ export const newTask = defineTrigger({
     permalink_url: 'https://app.asana.com/0/1201234567890123/1209876543210987',
     assignee: { gid: '1200000000000001', name: 'Sarah Chen' },
   },
-  async poll({ auth, props, http, lastPolledAt, pages }): Promise<AsanaTask[]> {
-    // First poll baselines silently; emitting the current window would fire every pre-existing task.
+  memory: MEMORY,
+  // Asana doesn't say when a task joined a project, and an edited one is listed like a new one: only a task not known yet is new.
+  async learn({ auth, props, http, store, lastPolledAt }): Promise<void> {
+    if ((await store.get(CREATED_SINCE_KEY)) !== undefined) return;
+    const from = lastPolledAt === undefined ? Date.now() : Date.parse(lastPolledAt);
+    const tasks = await readTasks(
+      { http, auth },
+      { project: props.project, limit: 100, opt_fields: 'created_at' },
+      { maxPages: MAX_PAGES, maxItems: MAX_KNOWN + 1 },
+    );
+    const all = tasks.length <= MAX_KNOWN;
+    if (all) {
+      const seen = await SeenKeys.load(store, MEMORY.name, MEMORY.room);
+      await seen.remember(tasks.filter((task) => created(task) < from).map((task) => task.gid));
+    }
+    await store.set(CREATED_SINCE_KEY, all ? 0 : from);
+  },
+  async poll({ auth, props, http, store, lastPolledAt, pages }): Promise<AsanaTask[]> {
     if (lastPolledAt === undefined) return [];
-
-    return paginate<AsanaTask>({
-      http,
-      auth,
-      url: `${ASANA_API_BASE}/tasks`,
-      // `modified_since` is load-bearing: /tasks returns list-position order, so a new task would
-      // otherwise sit beyond the item cap and never be seen.
-      query: {
+    const createdSince = (await store.get<number>(CREATED_SINCE_KEY)) ?? 0;
+    // `modified_since` is load-bearing: /tasks lists by position in the project and can't sort by time.
+    const tasks = await readTasks(
+      { http, auth },
+      {
         project: props.project,
-        modified_since: lastPolledAt,
+        modified_since: new Date(Date.parse(lastPolledAt) - LAG_MS).toISOString(),
         limit: pages.size(100),
         opt_fields: TASK_FIELDS,
       },
-      extractItems: (res) => (res.data as { data?: AsanaTask[] }).data ?? [],
-      nextPage: cursorInBody({ cursorPath: ['next_page', 'offset'], cursorParam: 'offset' }),
-      maxPages: MAX_PAGES * pages.share,
-      anySize: true,
-    });
+      { maxPages: MAX_PAGES * pages.share },
+    );
+    return tasks.filter((task) => created(task) >= createdSince);
   },
-  createdAt: (task) => Date.parse(task.created_at ?? ''),
+  createdAt: created,
   dedupeKey: (task) => task.gid,
 });

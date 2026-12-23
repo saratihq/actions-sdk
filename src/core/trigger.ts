@@ -51,12 +51,14 @@ export interface ListTriggerDefinition<TProps extends PropsSchema, TItem> extend
   wholeList?: boolean;
   /** The first poll only remembers what is there, instead of returning it for the consumer to drop. */
   startsSilent?: boolean;
-  /** With `wholeList`: where, and how many, keys earlier versions of this trigger kept, if not 1,000 in `seen`. */
+  /** Where, and how many, keys earlier versions of this trigger kept, if not 1,000 in `seen`. With a room of 0 every key is kept, up to 100,000. */
   memory?: { name: string; room: number };
   /** The time an item was created, in ms. Without it the order is the list's own. */
   createdAt?(item: TItem): number;
   /** Set where the list has its newest items first and they carry no time. */
   newestFirst?: boolean;
+  /** Runs before each `poll`, to learn what a list that `poll` reads only in part already holds. What it saves is kept at once. */
+  learn?(ctx: PollingContext<TProps>): Promise<void>;
   /** Fills in an item that is returned, for a list that gives little more than ids. */
   load?(ctx: PollingContext<TProps>, item: TItem): Promise<TItem>;
   /** Fetch every candidate since `lastPolledAt`; dedup happens in the SDK. What it saves in the store is kept once all of them were returned. */

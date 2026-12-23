@@ -131,6 +131,7 @@ describe('triggers that poll page by page', () => {
       const store = new MemoryStore();
       await store.set('lastPolledAt', '2020-01-01T00:00:00.000Z');
       await store.set('known_channel_ids', []);
+      await store.set('createdSince', 0);
 
       const poll = await withEnv({ [STEP_OUTPUT_ENV]: '1000' }, () =>
         trigger.runPoll({ auth: stubAuth(transport), props, store }),

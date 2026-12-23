@@ -5,6 +5,7 @@ import type { PollResult, TriggerStore } from '../core/trigger';
 import { FakeTransport, stubAuth } from '../testing/fakes';
 import { MemoryStore } from '../testing/memory-store';
 import { newRecord } from './airtable/new-record.polling';
+import { newTask } from './asana/new-task.polling';
 import { newEvent } from './calendar/new-event.polling';
 import { newFile as newDriveFile } from './drive/new-file.polling';
 import { newFile as newDropboxFile } from './dropbox/new-file.polling';
@@ -243,6 +244,22 @@ const zoom: Answer = (items, request) => {
   });
 };
 
+/** Asana lists a project's tasks in the order they stand in it, and can narrow them only by when they were last changed. */
+const asana: Answer = (items, request) => {
+  const since = param(request, 'modified_since');
+  const found = page(
+    listed(items)
+      .filter((item) => !since || item.at >= Date.parse(since))
+      .reverse(),
+    param(request, 'offset'),
+    Number(param(request, 'limit')),
+  );
+  return ok({
+    data: found.hits.map((item) => ({ gid: item.id, created_at: iso(item.at) })),
+    next_page: found.next ? { offset: found.next } : null,
+  });
+};
+
 interface App {
   name: string;
   poll: (auth: AuthHandle, store: TriggerStore) => Promise<PollResult<unknown>>;
@@ -256,6 +273,12 @@ interface App {
 const byId = (event: { id: string }): string => event.id;
 
 const APPS: App[] = [
+  {
+    name: 'asana.new_task',
+    poll: (auth, store) => newTask.runPoll({ auth, store, props: { project: 'p1' } }),
+    answer: asana,
+    idOf: (event: { gid: string }) => event.gid,
+  },
   {
     name: 'jira.new_issue',
     poll: (auth, store) =>

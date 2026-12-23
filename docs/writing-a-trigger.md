@@ -64,6 +64,11 @@ reason. It keeps items that left the list too, up to 1,000 in all while the list
 that, so a list that once comes back empty or cut short starts nothing old. Without `createdAt`, new
 items come in the list's order, or from the bottom up where the list puts them on top.
 
+When a list can only be narrowed to what changed, an old item that is edited looks like a new one. Then
+read it once in `learn`, which runs before `poll`: remember every key with `SeenKeys`, note in `store`
+that it's done, and give `memory: { name: 'seen', room: 0 }`, so that no key is forgotten. See
+`src/actions/asana/new-task.polling.ts`.
+
 ## Webhook triggers
 
 Receive a provider callback, verify it, and turn it into events. A registered webhook also creates

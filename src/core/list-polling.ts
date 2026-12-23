@@ -28,6 +28,7 @@ export async function readList<TProps extends PropsSchema, TItem>(
   def: ListTriggerDefinition<TProps, TItem>,
   ctx: PollingContext<TProps>,
 ): Promise<PollRead<TItem>> {
+  await def.learn?.(ctx);
   const saved = new HeldStore(ctx.store);
   const items = await def.poll({ ...ctx, store: saved });
   if (def.wholeList) await saved.commit();
