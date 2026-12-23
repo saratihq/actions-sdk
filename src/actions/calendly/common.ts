@@ -15,6 +15,7 @@ export const calendlyAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: { url: `${CALENDLY_API_BASE}/users/me` },
 };
 
 /** A Calendly user (the `/users/me` resource), trimmed to what actions use. */

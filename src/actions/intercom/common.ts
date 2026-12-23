@@ -16,6 +16,18 @@ export const intercomAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: {
+    url: `${INTERCOM_API_BASE}/me`,
+    headers: INTERCOM_HEADERS,
+    // Intercom answers 401 for a key that lacks a right too, and only the code tells them apart.
+    verdictOf: (_status, data) =>
+      errorsOf(data).some(({ code }) => code === 'token_unauthorized') ? 'limited' : undefined,
+  },
+};
+
+const errorsOf = (data: unknown): { code?: string }[] => {
+  const errors = (data as { errors?: unknown } | null)?.errors;
+  return Array.isArray(errors) ? (errors as { code?: string }[]) : [];
 };
 
 /** An Intercom admin (teammate), trimmed to what the admin picker uses. */

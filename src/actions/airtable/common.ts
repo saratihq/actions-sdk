@@ -15,6 +15,7 @@ export const airtableAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: { url: `${AIRTABLE_API_BASE}/meta/whoami` },
 };
 
 /** An Airtable base (a "database"), trimmed to what the base picker uses. */

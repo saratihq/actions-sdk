@@ -25,6 +25,7 @@ export {
   type OAuth2Scheme,
 } from './core/auth';
 export { createAuth, createDirectAuth } from './core/auth-factories';
+export { checkKey, type KeyCheck, type KeyVerdict } from './core/key-check';
 
 // HTTP — client, transports, pagination, retry, wire types.
 export {

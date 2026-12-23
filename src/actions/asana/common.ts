@@ -11,6 +11,7 @@ export const asanaAuth: OAuth2Scheme = {
   type: 'oauth2',
   origins: ['https://app.asana.com'],
   scopes: ['default'],
+  keyCheck: { url: `${ASANA_API_BASE}/users/me?opt_fields=gid` },
 };
 
 /** An Asana object reference (global id + name) — the shape pickers and reads use. */

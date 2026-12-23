@@ -18,6 +18,7 @@ export const notionAuth: ApiKeyScheme = {
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',
+  keyCheck: { url: `${NOTION_API_BASE}/users/me`, headers: NOTION_HEADERS },
 };
 
 /** A Notion rich-text run (only the fields used to derive a plain title). */
