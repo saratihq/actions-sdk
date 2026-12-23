@@ -5,8 +5,8 @@ import { HttpClient } from './http/client';
 import { type CredentialScope, credentialScope, scopeHandle } from './http/credential-scope';
 import type { JsonValue } from './http/types';
 import { parseProps, type PropsSchema, type PropsValue } from './props';
-import { SeenKeys } from './seen-keys';
-import { readBacklog } from './backlog';
+import { refuseTooLong, SeenKeys } from './seen-keys';
+import { type BacklogRead, MAX_EVENTS_PER_POLL, readBacklog } from './backlog';
 
 /** Minimal durable KV the runtime provides for dedup + cursor/watermark state. */
 export interface TriggerStore {
@@ -43,8 +43,12 @@ interface PollingBase<TProps extends PropsSchema, TItem> extends TriggerBase<TPr
 
 /** Polls a list. */
 export interface ListTriggerDefinition<TProps extends PropsSchema, TItem> extends PollingBase<TProps, TItem> {
-  /** `poll` returns everything the list holds, however old, rather than what is recent. */
+  /** `poll` returns everything the list holds, however old, rather than what is recent. More than 100 new items then come in several polls. */
   wholeList?: boolean;
+  /** With `wholeList`: the first poll returns nothing, instead of the list for the consumer to drop. */
+  startsSilent?: boolean;
+  /** With `wholeList`: where, and how many, keys earlier versions of this trigger kept, if not 1,000 in `seen`. */
+  memory?: { name: string; room: number };
   /** Fetch candidate items (newest-relevant first); dedup happens in the SDK. */
   poll(ctx: PollingContext<TProps>): Promise<TItem[]>;
 }
@@ -221,20 +225,59 @@ async function unseen<TItem>(
   store: TriggerStore,
   items: TItem[],
   keyOf: (item: TItem) => string,
-  wholeList = false,
 ): Promise<TItem[]> {
   const seen = await SeenKeys.load(store);
   const keys = items.map(keyOf);
-  const taken = new Set<string>();
-  const fresh = items.filter((_, index) => {
-    const key = keys[index] as string;
-    if (taken.has(key) || seen.has(key)) return false;
-    taken.add(key);
-    return true;
-  });
-  const known = wholeList && seen.forgotPartOf(keys);
+  const fresh = firstUnseen(seen, keys).map((index) => items[index] as TItem);
   await seen.remember(keys);
-  return known ? [] : fresh;
+  return fresh;
+}
+
+/** Where in `keys` each one stands for the first time that isn't remembered yet. */
+function firstUnseen(seen: SeenKeys, keys: string[]): number[] {
+  const taken = new Set<string>();
+  const found: number[] = [];
+  for (const [index, key] of keys.entries()) {
+    if (taken.has(key) || seen.has(key)) continue;
+    taken.add(key);
+    found.push(index);
+  }
+  return found;
+}
+
+async function readWholeList<TProps extends PropsSchema, TItem>(
+  def: ListTriggerDefinition<TProps, TItem>,
+  ctx: PollingContext<TProps>,
+): Promise<BacklogRead<TItem>> {
+  const items = await def.poll(ctx);
+  const keys = items.map((item) => def.dedupeKey(item));
+  refuseTooLong(new Set(keys).size);
+  const seen = await SeenKeys.load(ctx.store, def.memory?.name, def.memory?.room);
+  const first = ctx.lastPolledAt === undefined;
+  if ((def.startsSilent && (first || !seen.stored)) || seen.forgotPartOf(keys)) {
+    await seen.remember(keys);
+    return { events: [], more: false };
+  }
+
+  const fresh = firstUnseen(seen, keys);
+  // Known items at the end and none on top: new ones are put on top, so the oldest stands last.
+  if (fresh[0] === 0 && seen.has(keys.at(-1) as string)) fresh.reverse();
+  const now = first ? fresh : fresh.slice(0, MAX_EVENTS_PER_POLL);
+  const later = new Set(fresh.slice(now.length).map((index) => keys[index]));
+  await seen.remember(later.size > 0 ? keys.filter((key) => !later.has(key)) : keys);
+  return { events: now.map((index) => items[index] as TItem), more: later.size > 0 };
+}
+
+function readPoll<TProps extends PropsSchema, TItem>(
+  def: PollingTriggerDefinition<TProps, TItem>,
+  ctx: PollingContext<TProps>,
+): Promise<BacklogRead<TItem>> {
+  if ('pagesSince' in def) return readBacklog(def, ctx);
+  if (def.wholeList) return readWholeList(def, ctx);
+  return def
+    .poll(ctx)
+    .then((items) => unseen(ctx.store, items, def.dedupeKey.bind(def)))
+    .then((events) => ({ events, more: false }));
 }
 
 async function scrubbed<T>(auth: AuthHandle, work: () => T | Promise<T>): Promise<T> {
@@ -259,18 +302,7 @@ function buildPollingTrigger<TProps extends PropsSchema, TItem>(
         const lastPolledAt = await input.store.get<string>('lastPolledAt');
         const auth = scopeHandle(scope, input.auth);
         const ctx = { auth, props, http, store: input.store, ...(lastPolledAt ? { lastPolledAt } : {}) };
-        const { events, more } =
-          'pagesSince' in def
-            ? await readBacklog(def, ctx)
-            : {
-                events: await unseen(
-                  input.store,
-                  await def.poll(ctx),
-                  def.dedupeKey.bind(def),
-                  def.wholeList,
-                ),
-                more: false,
-              };
+        const { events, more } = await readPoll(def, ctx);
         const polledAt = new Date().toISOString();
         await input.store.set('lastPolledAt', polledAt);
         return { events, polledAt, more };

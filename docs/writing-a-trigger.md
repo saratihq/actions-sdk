@@ -55,8 +55,10 @@ When `poll` returns everything a list holds, however old (a sheet, a feed, every
 `wholeList: true` and read every page: with `maxItems`, items after that number would never be seen.
 The SDK then remembers every item the list holds, up to 100,000, and refuses a longer list with a
 reason. It keeps items that left the list too, up to 1,000 in all while the list is shorter than
-that, so a list that once comes back empty or cut short starts nothing old. A trigger that keeps a
-set of its own uses `SeenKeys` (`src/core/seen-keys.ts`), never a list cut to a length.
+that, so a list that once comes back empty or cut short starts nothing old. More than 100 new items
+come in several `runPoll`s, with `more` set until the last: in the list's order, or from the bottom up
+where the list puts new items on top. The first `runPoll` returns the whole list, for the consumer to
+drop; `startsSilent: true` makes it return nothing.
 
 ## Webhook triggers
 
