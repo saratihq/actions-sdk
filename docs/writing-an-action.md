@@ -96,7 +96,8 @@ keyCheck: { url: 'https://api.github.com/user' },
 `checkKey(scheme, credential)` asks it once and answers `accepted`, `limited` (the app knows the key, but it
 may not do this read), `refused`, or `unknown` when the app didn't say: it was not reached, was asked too often,
 or failed. It answers `null` for a scheme without a `keyCheck`. A 401 counts as `refused` and a 403 as `limited`; an app that says it
-another way gets a `verdictOf`. Where the read isn't of the account the key belongs to, name it in `reads`
+another way gets a `verdictOf`. Only a 2xx with JSON counts as `accepted`, and a redirect isn't followed but is `unknown`, so name a read
+that answers with JSON at that very address. Where the read isn't of the account the key belongs to, name it in `reads`
 (`'owners'`), so a `limited` key can be told which right it lacks.
 
 Use `none` for actions that need no credential (the utility actions).

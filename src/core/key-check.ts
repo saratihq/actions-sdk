@@ -2,6 +2,7 @@ import type { AuthScheme, DirectCredential } from './auth';
 import { createDirectAuth } from './auth-factories';
 import { ActionError, type ActionErrorCode } from './errors';
 import { HttpClient } from './http/client';
+import { guardedFetch } from './http/guarded-fetch';
 import type { FetchLike, JsonValue } from './http/types';
 
 /** What an app says of a key: `refused` also for one no request can carry, `limited` for one it knows that may not do the read, `unknown` when it didn't say. */
@@ -25,7 +26,7 @@ const TIME_LIMIT_MS = 10_000;
 /** Failures of this side, which say nothing about the app or its key. */
 const NOT_ASKED = new Set<ActionErrorCode>(['credential_scope', 'auth_missing', 'auth_unsupported']);
 
-/** Asks the app once whether it takes a key, and changes nothing there; `null` where its scheme names no read for it. */
+/** Asks the app once whether it takes a key, follows no redirect and changes nothing there; `null` where its scheme names no read for it. */
 export async function checkKey(
   scheme: AuthScheme,
   credential: DirectCredential,
@@ -33,9 +34,12 @@ export async function checkKey(
 ): Promise<KeyVerdict | null> {
   const check = 'keyCheck' in scheme ? scheme.keyCheck : undefined;
   if (!check) return null;
-  const { fetchImpl, timeLimitMs = TIME_LIMIT_MS } = options;
+  const { fetchImpl = guardedFetch, timeLimitMs = TIME_LIMIT_MS } = options;
   const http = new HttpClient({ retry: { retries: 0 } });
-  const auth = createDirectAuth(scheme, credential, fetchImpl ? { fetchImpl } : {});
+  // Where a redirect leads is asked nothing: its answer would not be about the key.
+  const auth = createDirectAuth(scheme, credential, {
+    fetchImpl: (url, init) => fetchImpl(url, { ...init, redirect: 'manual' }),
+  });
   try {
     const { status, data } = await http.request(check.body === undefined ? 'GET' : 'POST', check.url, {
       auth,
@@ -44,7 +48,7 @@ export async function checkKey(
       timeLimitMs,
       throwOnError: false,
     });
-    return check.verdictOf?.(status, data) ?? byStatus(status);
+    return check.verdictOf?.(status, data) ?? verdictFrom(status, data);
   } catch (err) {
     if (!(err instanceof ActionError) || NOT_ASKED.has(err.code)) throw err;
     // The address is ours, so what can't be sent is the key: masked by its app, or with a line break in it.
@@ -52,8 +56,10 @@ export async function checkKey(
   }
 }
 
-function byStatus(status: number): KeyVerdict {
+function verdictFrom(status: number, data: unknown): KeyVerdict {
   if (status === 401) return 'refused';
   if (status === 403) return 'limited';
-  return status >= 200 && status < 300 ? 'accepted' : 'unknown';
+  // Every one of these reads answers with JSON, so a page or an empty body is not the app's word.
+  const answered = status >= 200 && status < 300 && typeof data === 'object' && data !== null;
+  return answered ? 'accepted' : 'unknown';
 }

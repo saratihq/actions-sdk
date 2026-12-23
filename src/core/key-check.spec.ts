@@ -147,6 +147,19 @@ describe.each(APPS)('the key check of $app', ({ app, url, header, reads, good, w
     },
   );
 
+  it.each([
+    ['a web page', '<!doctype html><title>Sign in</title>', 'text/html'],
+    ['nothing', '', 'application/json'],
+  ])(
+    'says nothing about the key when a 200 carries %s instead of what the app answers',
+    async (_what, body, type) => {
+      const fetchImpl: FetchLike = () =>
+        Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': type } }));
+      const scheme = schemeOf(app);
+      expect(await checkKey(scheme, credentialFor(scheme), { fetchImpl })).toBe('unknown');
+    },
+  );
+
   it('says nothing about the key when the app is not reached', async () => {
     const lost = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
     const { verdict, sent } = await ask(app, lost);
@@ -175,10 +188,13 @@ describe('checkKey', () => {
   describe('against a server on this machine', () => {
     let server: LoopbackServer;
     let answers = true;
+    let redirectTo: string | undefined;
     beforeEach(async () => {
       answers = true;
+      redirectTo = undefined;
       server = await startLoopbackServer((_req, res) => {
-        if (answers) res.end('{}');
+        if (redirectTo) res.writeHead(302, { location: redirectTo }).end();
+        else if (answers) res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
       });
     });
     afterEach(() => server.close());
@@ -195,6 +211,22 @@ describe('checkKey', () => {
       expect(await check(KEY)).toBe('accepted');
       expect(server.hits.map(({ headers }) => headers['x-key'])).toEqual([KEY]);
     });
+
+    it.each([200, 401, 403])(
+      'leaves open what another address answers it is sent on to: %d',
+      async (status) => {
+        const elsewhere = await startLoopbackServer((_req, res) => {
+          res.writeHead(status, { 'content-type': 'application/json' }).end('{}');
+        });
+        redirectTo = `http://127.0.0.1:${elsewhere.port}/me`;
+        try {
+          expect(await check(KEY)).toBe('unknown');
+          expect(elsewhere.hits).toEqual([]);
+        } finally {
+          await elsewhere.close();
+        }
+      },
+    );
 
     it('gives up when it does not answer in time', async () => {
       answers = false;
