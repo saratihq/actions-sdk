@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../../core/http/types';
 import { asArray, asRecord } from '../generate-text';
+import { openaiSettings } from '../openai';
 import {
   answeredCalls,
   normalizeUsage,
@@ -60,7 +61,17 @@ function assistantMessage(message: AgentConversationMessage): JsonValue {
   };
 }
 
-function buildBody(req: AgentModelRequest): JsonValue {
+type ChatProvider = 'openai' | 'mistral';
+
+function settings(
+  provider: ChatProvider,
+  { model, maxTokens }: AgentModelRequest,
+): Record<string, JsonValue> {
+  if (provider === 'openai') return openaiSettings(model, maxTokens);
+  return maxTokens === undefined ? {} : { max_tokens: maxTokens };
+}
+
+function buildBody(provider: ChatProvider, req: AgentModelRequest): JsonValue {
   return {
     model: req.model,
     messages: chatMessages(req),
@@ -78,7 +89,7 @@ function buildBody(req: AgentModelRequest): JsonValue {
         }
       : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.maxTokens !== undefined ? { max_tokens: req.maxTokens } : {}),
+    ...settings(provider, req),
   };
 }
 
@@ -100,13 +111,19 @@ function parseResponse(data: unknown): AgentModelResult {
   return { ...(text ? { text } : {}), toolCalls, ...(usage ? { usage } : {}) };
 }
 
-/** Build a chat-completions adapter for a given endpoint (OpenAI vs Mistral differ only in URL). */
-function chatCompletionsAdapter(url: string): AgentModelAdapter {
-  return { buildUrl: () => url, buildBody, parseResponse };
+/** Build one provider's chat-completions adapter. */
+function chatCompletionsAdapter(provider: ChatProvider, url: string): AgentModelAdapter {
+  return { buildUrl: () => url, buildBody: (req) => buildBody(provider, req), parseResponse };
 }
 
 /** OpenAI Chat Completions tool-aware adapter. */
-export const openaiAgentAdapter = chatCompletionsAdapter('https://api.openai.com/v1/chat/completions');
+export const openaiAgentAdapter = chatCompletionsAdapter(
+  'openai',
+  'https://api.openai.com/v1/chat/completions',
+);
 
 /** Mistral Chat Completions tool-aware adapter (same wire shape as OpenAI). */
-export const mistralAgentAdapter = chatCompletionsAdapter('https://api.mistral.ai/v1/chat/completions');
+export const mistralAgentAdapter = chatCompletionsAdapter(
+  'mistral',
+  'https://api.mistral.ai/v1/chat/completions',
+);

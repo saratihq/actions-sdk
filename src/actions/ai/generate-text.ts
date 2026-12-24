@@ -3,6 +3,7 @@ import { defineAction } from '../../core/action';
 import { ActionError } from '../../core/errors';
 import type { JsonValue } from '../../core/http/types';
 import { checkbox, dropdown, longText, number } from '../../core/props';
+import { modelLabel, modelToRun } from './retired-models';
 
 /** The "generate text" family: one prompt-in / text-out action per LLM provider, from a single factory. */
 
@@ -67,7 +68,7 @@ export function makeGenerateText(config: ProviderConfig) {
         description: 'Which model to call.',
         required: true,
         defaultValue: config.defaultModel,
-        options: config.models.map((model) => ({ label: model, value: model })),
+        options: config.models.map((model) => ({ label: modelLabel(model), value: model })),
       }),
       temperature: number({
         label: 'Temperature',
@@ -91,7 +92,7 @@ export function makeGenerateText(config: ProviderConfig) {
       const input: GenerateInput = {
         prompt: props.prompt,
         ...(props.system !== undefined ? { system: props.system } : {}),
-        model: props.model,
+        model: modelToRun(props.model),
         ...(props.temperature !== undefined ? { temperature: props.temperature } : {}),
         maxTokens: props.maxTokens ?? 1024,
         jsonOutput: props.jsonOutput ?? false,
@@ -138,8 +139,8 @@ export function usageField(data: unknown, key: string): unknown {
 
 // ─── OpenAI-shaped chat completions (OpenAI + Mistral) ───
 
-/** The `/chat/completions` request body OpenAI and Mistral both accept. */
-export function chatCompletionBody(input: GenerateInput): JsonValue {
+/** What a `/chat/completions` request says the same way to OpenAI and Mistral; each adds its own token limit. */
+export function chatCompletionBody(input: GenerateInput): Record<string, JsonValue> {
   return {
     model: input.model,
     messages: [
@@ -147,7 +148,6 @@ export function chatCompletionBody(input: GenerateInput): JsonValue {
       { role: 'user', content: input.prompt },
     ],
     ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-    max_tokens: input.maxTokens,
     ...(input.jsonOutput ? { response_format: { type: 'json_object' } } : {}),
   };
 }
