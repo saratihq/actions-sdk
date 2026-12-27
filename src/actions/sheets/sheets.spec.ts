@@ -43,7 +43,12 @@ describe('sheets.read_range', () => {
       data: { range: 'Sheet1!A1:B2', majorDimension: 'ROWS', values: [['Name', 'Score']] },
     }));
     const out = await readRange.execute({ auth, http, props: { spreadsheetId: SS, range: 'Sheet1!A1:B2' } });
-    expect(out.values).toEqual([['Name', 'Score']]);
+    expect(out).toEqual({
+      spreadsheetId: SS,
+      range: 'Sheet1!A1:B2',
+      majorDimension: 'ROWS',
+      values: [['Name', 'Score']],
+    });
     expect(transport.requests[0]!.method).toBe('GET');
     expect(transport.requests[0]!.url).toBe(
       'https://sheets.googleapis.com/v4/spreadsheets/ssABC/values/Sheet1!A1%3AB2',

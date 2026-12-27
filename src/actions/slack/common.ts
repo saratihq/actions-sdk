@@ -30,7 +30,7 @@ const RETRYABLE_SLACK_ERRORS = new Set([
 /** What to do about a refusal, where Slack's own code doesn't say it. */
 const IN_WORDS: Record<string, string> = {
   not_in_channel:
-    "This account isn't in that Slack channel, so nothing was posted. Join the channel in Slack. If you connected your own Slack app, type /invite and the app's name there.",
+    "Your Slack app isn't in that channel, so nothing was posted. Type /invite and the app's name there. If you connected with your own user token, join the channel yourself.",
 };
 
 /** Slack signals failure as HTTP 200 with `{ ok: false, error }`, so every call must funnel through this to become an `ActionError`. */
