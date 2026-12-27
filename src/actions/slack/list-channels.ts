@@ -2,7 +2,7 @@ import type { AuthHandle } from '../../core/auth';
 import { defineAction } from '../../core/action';
 import type { HttpClient } from '../../core/http/client';
 import { cursorInBody, paginate } from '../../core/http/pagination';
-import { dropdown, number } from '../../core/props';
+import { dropdown, type DropdownOption, number } from '../../core/props';
 import { assertSlackOk, SLACK_API_BASE, slackOAuth, type SlackEnvelope } from './common';
 
 /** Public type — a stable public catalog id. */
@@ -33,9 +33,21 @@ const PAGE_SIZE = 200;
  */
 export const PICKER_CHANNEL_TYPES = 'public_channel,private_channel';
 
-/** A picker row: private channels are marked so two same-named rows can be told apart. */
+/** A picker row: marks a private channel, so two same-named rows can be told apart, and one the account isn't in, where Slack takes no post. */
 export function channelLabel(channel: SlackChannel): string {
-  return channel.is_private ? `🔒 #${channel.name}` : `#${channel.name}`;
+  const name = channel.is_private ? `🔒 #${channel.name}` : `#${channel.name}`;
+  return isJoined(channel) ? name : `${name} (not joined)`;
+}
+
+/** Whether whoever the token belongs to, a person or a bot, is in the channel; one Slack says nothing about counts as joined. */
+const isJoined = (channel: SlackChannel): boolean => channel.is_member !== false;
+
+/** Live channel picker: the channels one is in first, each group in Slack's order. */
+export async function channelOptions(http: HttpClient, auth: AuthHandle): Promise<DropdownOption<string>[]> {
+  const channels = await listSlackChannels(http, auth, { types: PICKER_CHANNEL_TYPES, maxItems: 1000 });
+  return [...channels.filter(isJoined), ...channels.filter((channel) => !isJoined(channel))].map(
+    (channel) => ({ label: channelLabel(channel), value: channel.id }),
+  );
 }
 
 /** Fetch all channels via `conversations.list`, following Slack's cursor pagination to completion. */
