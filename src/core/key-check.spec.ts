@@ -64,6 +64,20 @@ const APPS: {
     limited: { status: 403, data: { errors: [{ message: 'Forbidden' }] } },
   },
   {
+    app: 'buffer',
+    url: 'https://api.buffer.com/',
+    reads: 'channels',
+    good: { data: { account: { id: 'acc_1' } } },
+    wrong: {
+      status: 401,
+      data: { errors: [{ message: 'Access token is not valid', extensions: { code: 'UNAUTHENTICATED' } }] },
+    },
+    limited: {
+      status: 200,
+      data: { data: null, errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }] },
+    },
+  },
+  {
     app: 'calendly',
     url: 'https://api.calendly.com/users/me',
     good: { resource: { uri: 'https://api.calendly.com/users/AAA' } },
