@@ -35,7 +35,7 @@ const codesOf = (data: unknown): string[] => {
 /** A personal API key, sent as a bearer token. */
 export const bufferAuth: ApiKeyScheme = {
   type: 'apiKey',
-  origins: ['https://api.buffer.com'],
+  origins: ['https://api.buffer.com', 'https://uploads.buffer.com'],
   in: 'header',
   name: 'Authorization',
   prefix: 'Bearer ',

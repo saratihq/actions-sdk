@@ -3,7 +3,7 @@ import type { AuthHandle } from '../../core/auth';
 import { ActionError } from '../../core/errors';
 import type { HttpClient } from '../../core/http/client';
 import type { JsonValue } from '../../core/http/types';
-import { dateTime, dropdown, type DropdownOption, longText } from '../../core/props';
+import { dateTime, dropdown, type DropdownOption, longText, shortText } from '../../core/props';
 import {
   bufferAuth,
   type BufferChannel,
@@ -13,6 +13,7 @@ import {
   getBufferChannel,
   remindsOnly,
 } from './common';
+import { pictureLink, uploadPicture } from './pictures';
 
 /** Public type — a stable public catalog id. */
 export const CREATE_POST_TYPE = 'buffer.create_post';
@@ -166,13 +167,21 @@ export const createPost = defineAction({
       description: 'Only for "At a time", with the time zone: 2027-01-15T09:00:00+04:00.',
       required: false,
     }),
+    pictureUrl: shortText({
+      label: 'Picture link',
+      description:
+        'A public link to an image, which Buffer fetches itself. Your key needs the permissions assets:read and assets:write.',
+      required: false,
+    }),
   },
   async run({ auth, http, props }): Promise<{ post: BufferPost; channel: BufferChannel }> {
     if (!props.text.trim()) throw invalid('Text is empty');
     const when = props.when ?? NEXT_SLOT;
     const dueAt = dueAtOf(when, props.time);
+    const link = pictureLink(props.pictureUrl);
     const channel = await getBufferChannel(http, auth, props.channelId);
     const metadata = PLAIN_POST[channel.service];
+    const picture = link && (await uploadPicture(http, auth, channel.organizationId, link));
     const post = await sendPost(http, auth, {
       channelId: channel.id,
       text: props.text,
@@ -180,6 +189,7 @@ export const createPost = defineAction({
       mode: when,
       ...dueAt,
       ...(metadata ? { metadata } : {}),
+      ...(picture ? { assets: [{ image: { id: picture } }] } : {}),
     });
     return { post, channel };
   },
