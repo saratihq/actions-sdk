@@ -25,6 +25,9 @@ export {
   REPLACE_TYPE,
   replace,
   type ReplaceResult,
+  SET_TEXT_TYPE,
+  setText,
+  type SetTextResult,
   SLUGIFY_TYPE,
   slugify,
   type SlugifyResult,
@@ -46,6 +49,7 @@ import {
   jsonToAsciiTable,
   markdownToHtml,
   replace,
+  setText,
   slugify,
   split,
   stripHtml,
@@ -53,6 +57,7 @@ import {
 
 /** Every Text action, for catalog builds and registration. */
 export const textActions = [
+  setText,
   concat,
   replace,
   split,
