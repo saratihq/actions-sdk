@@ -38,6 +38,7 @@ export * as calendar from './calendar';
 export * as asana from './asana';
 export * as clickup from './clickup';
 export * as todoist from './todoist';
+export * as buffer from './buffer';
 export * as dropbox from './dropbox';
 export * as typeform from './typeform';
 export * as zoom from './zoom';
@@ -83,6 +84,7 @@ import { calendarActions } from './calendar';
 import { asanaActions } from './asana';
 import { clickupActions } from './clickup';
 import { todoistActions } from './todoist';
+import { bufferActions } from './buffer';
 import { dropboxActions } from './dropbox';
 import { typeformActions } from './typeform';
 import { zoomActions } from './zoom';
@@ -239,6 +241,7 @@ export const catalogActions = [
   ...asanaActions,
   ...clickupActions,
   ...todoistActions,
+  ...bufferActions,
   ...dropboxActions,
   ...typeformActions,
   ...zoomActions,
