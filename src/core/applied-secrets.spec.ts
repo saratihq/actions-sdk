@@ -153,6 +153,14 @@ describe.each([
     }
   });
 
+  it('when the app puts the key into a reason inside `error`', async () => {
+    const body = JSON.stringify({ error: { message: `unknown api key ${KEY}` } });
+    const fetchImpl = replying(() => fakeResponse(401, body, { 'content-type': 'application/json' }));
+    const err = await failureOf(call(keyHeader, { type: 'apiKey', value: KEY }, fetchImpl));
+    expect((err as Error).message).toBe('HTTP 401: unknown api key [redacted]');
+    expectScrubbed(err, [KEY]);
+  });
+
   it('when a Basic scheme takes the key as its username and the password is a long placeholder', async () => {
     const fetchImpl = replying(() => fakeResponse(401, `unknown token ${KEY}`));
     const credential: DirectCredential = { type: 'basic', username: KEY, password: 'api_token' };

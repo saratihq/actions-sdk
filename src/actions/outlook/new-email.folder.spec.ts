@@ -141,7 +141,10 @@ describe('the folder of outlook.new_email', () => {
 
   it('is not blamed for a failure of the inbox', async () => {
     const box = mailbox(FOLDERS.filter(({ id }) => id !== 'inbox'));
-    await expect(check(box)).rejects.toMatchObject({ code: 'http_error', message: 'HTTP 404' });
+    await expect(check(box)).rejects.toMatchObject({
+      code: 'http_error',
+      message: 'HTTP 404: Not in the store.',
+    });
   });
 
   it('is not blamed for a failure that has nothing to do with it', async () => {

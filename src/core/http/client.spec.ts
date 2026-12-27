@@ -104,6 +104,28 @@ describe('HttpClient', () => {
   });
 });
 
+describe('HttpClient — why an app refused', () => {
+  it.each([
+    [
+      { type: 'error', error: { type: 'x', message: 'Your credit balance is too low.' } },
+      'HTTP 400: Your credit balance is too low.',
+    ],
+    [{ error: 'invalid_grant' }, 'HTTP 400: invalid_grant'],
+    [{ error: { code: 7 }, detail: 'The date is in the past.' }, 'HTTP 400: The date is in the past.'],
+    [{ message: '', error: { code: 7 }, error_description: 'No such grant.' }, 'HTTP 400: No such grant.'],
+    [{ message: 'First.', error: { message: 'Second.' } }, 'HTTP 400: First.'],
+    ['Plain words.', 'HTTP 400: Plain words.'],
+    [null, 'HTTP 400'],
+    [{ error: { code: 7 } }, 'HTTP 400'],
+    [{ error: { message: { text: 'nested once more' } } }, 'HTTP 400'],
+  ])('is read from its answer %j', async (data, message) => {
+    const transport = new FakeTransport(() => ({ status: 400, headers: {}, data }));
+    await expect(
+      new HttpClient().get('https://api.example.com/x', { auth: stubAuth(transport) }),
+    ).rejects.toMatchObject({ message });
+  });
+});
+
 describe('HttpClient — an answer that is a web page', () => {
   it.each([
     '<!doctype html><html lang="en"><head><title>Not found</title></head></html>',

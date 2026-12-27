@@ -289,14 +289,17 @@ function httpFailure(status: number, data: unknown, redact?: (text: string) => s
 
 const WEB_PAGE = /^\s*<(?:!doctype\s+html|html|head|body)\b/i;
 
+/** A field's own text, or the `message` inside it, where Google, OpenAI, Anthropic and Stripe put theirs. */
+function textOf(field: unknown): string | undefined {
+  const text = typeof field === 'object' ? (field as { message?: unknown } | null)?.message : field;
+  return typeof text === 'string' ? text : undefined;
+}
+
 /** Pull a short message out of a provider error body when present, scrubbed before it is cut so no secret is cut in half. */
 function extractMessage(data: unknown, redact?: (text: string) => string): string {
-  const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
-  const candidate =
-    typeof data === 'string'
-      ? data
-      : (record.message ?? record.error ?? record.error_description ?? record.detail);
-  if (typeof candidate !== 'string' || candidate.length === 0) return '';
+  const { error, error_description, detail } = (data ?? {}) as Record<string, unknown>;
+  const candidate = [data, error, error_description, detail].map(textOf).find(Boolean);
+  if (!candidate) return '';
   if (WEB_PAGE.test(candidate)) return ': the address answered with a web page, not with data';
   return `: ${scrubText(candidate, redact).slice(0, 200)}`;
 }
