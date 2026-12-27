@@ -68,7 +68,7 @@ describe('slack.send_channel_message — the channel picker', () => {
     const post = sendChannelMessage.execute({ auth, http, props: { channel: 'C1', text: 'Hello' } });
     await expect(post).rejects.toMatchObject({
       message:
-        "This account isn't in that Slack channel, so nothing was posted. Join the channel in Slack. If you connected your own Slack app, type /invite and the app's name there.",
+        "Your Slack app isn't in that channel, so nothing was posted. Type /invite and the app's name there. If you connected with your own user token, join the channel yourself.",
       retryable: false,
       detail: { error: 'not_in_channel' },
     });

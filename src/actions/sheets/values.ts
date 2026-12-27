@@ -9,8 +9,9 @@ export const INSERT_ROW_TYPE = 'sheets.insert_row';
 export const UPDATE_ROW_TYPE = 'sheets.update_row';
 export const CLEAR_SHEET_TYPE = 'sheets.clear_sheet';
 
-/** A read value-range: the resolved A1 `range` and its cell `values` (rows of cells). */
+/** A read value-range: the spreadsheet it is of, the resolved A1 `range` and its cell `values` (rows of cells). */
 export interface ValueRange {
+  spreadsheetId: string;
   range: string;
   majorDimension?: string;
   values?: JsonValue[][];
@@ -36,8 +37,9 @@ export const readRange = defineAction({
     range: rangeProp('The A1 range to read, e.g. Sheet1!A1:C10 or a whole tab: Sheet1.'),
   },
   async run({ auth, props, http }): Promise<ValueRange> {
-    const res = await http.get<ValueRange>(valuesUrl(props.spreadsheetId, props.range), { auth });
-    return res.data;
+    const { spreadsheetId, range } = props;
+    const res = await http.get<Omit<ValueRange, 'spreadsheetId'>>(valuesUrl(spreadsheetId, range), { auth });
+    return { spreadsheetId, ...res.data };
   },
 });
 
