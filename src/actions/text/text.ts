@@ -32,6 +32,19 @@ function isSmall({ text, find, isPattern }: here.Search, replacement = ''): bool
 
 const nameOf = ({ isPattern }: here.Search): string => (isPattern ? 'pattern' : 'search');
 
+export const SET_TEXT_TYPE = 'text.set_text';
+export interface SetTextResult {
+  result: string;
+}
+export const setText = defineAction({
+  type: SET_TEXT_TYPE,
+  name: 'Set Text',
+  description: 'Hold a text you write yourself, for later steps to use.',
+  auth: { type: 'none' },
+  props: { text: longText({ label: 'Text', required: true }) },
+  run: ({ props }): Promise<SetTextResult> => Promise.resolve({ result: props.text }),
+});
+
 export const CONCAT_TYPE = 'text.concat';
 export const concat = defineAction({
   type: CONCAT_TYPE,

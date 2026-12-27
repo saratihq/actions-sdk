@@ -11,6 +11,7 @@ import {
   jsonToAsciiTable,
   markdownToHtml,
   replace,
+  setText,
   slugify,
   split,
   stripHtml,
@@ -20,6 +21,15 @@ import {
 const noAuth = stubAuth(new FakeTransport(() => ({ status: 200, headers: {}, data: {} })));
 
 describe('text actions', () => {
+  it('hands on a text exactly as it was written, and asks for one', async () => {
+    const text = '  Bakeries with more than one shop.\n\n"Rye" & <wheat>, $& {{1}}\n';
+    expect(await setText.execute({ auth: noAuth, props: { text } })).toEqual({ result: text });
+    await expect(setText.execute({ auth: noAuth, props: {} })).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'required prop "text" is missing',
+    });
+  });
+
   it('concatenates values with a separator', async () => {
     // Returns the joined string directly (a bare string) — not `{ result }`.
     expect(await concat.execute({ auth: noAuth, props: { texts: ['a', 'b', 'c'], separator: '-' } })).toBe(
@@ -203,8 +213,8 @@ describe('text actions', () => {
     ).rejects.toMatchObject({ code: 'invalid_input' });
   });
 
-  it('exposes twelve actions, all text.* typed', () => {
-    expect(textActions).toHaveLength(12);
+  it('exposes thirteen actions, all text.* typed', () => {
+    expect(textActions).toHaveLength(13);
     for (const action of textActions) expect(action.type.startsWith('text.')).toBe(true);
   });
 });
