@@ -1,7 +1,7 @@
 import { defineAction } from '../../core/action';
 import { checkbox, dropdown, longText, shortText } from '../../core/props';
 import { assertSlackOk, SLACK_API_BASE, slackOAuth, type SlackEnvelope } from './common';
-import { listSlackChannels, PICKER_CHANNEL_TYPES, channelLabel } from './list-channels';
+import { channelOptions } from './list-channels';
 
 /** Public type for the send-message action. */
 export const SEND_CHANNEL_MESSAGE_TYPE = 'slack.send_channel_message';
@@ -21,15 +21,10 @@ export const sendChannelMessage = defineAction({
   props: {
     channel: dropdown<string, true>({
       label: 'Channel',
-      description: 'The channel to post to — loaded live from your workspace.',
+      description:
+        'Loaded live from your workspace. Slack takes a post only from somebody who is in the channel.',
       required: true,
-      options: async ({ auth, http }) => {
-        const channels = await listSlackChannels(http, auth, {
-          types: PICKER_CHANNEL_TYPES,
-          maxItems: 1000,
-        });
-        return channels.map((channel) => ({ label: channelLabel(channel), value: channel.id }));
-      },
+      options: ({ auth, http }) => channelOptions(http, auth),
     }),
     text: longText({
       label: 'Message',

@@ -27,13 +27,19 @@ const RETRYABLE_SLACK_ERRORS = new Set([
   'fatal_error',
 ]);
 
+/** What to do about a refusal, where Slack's own code doesn't say it. */
+const IN_WORDS: Record<string, string> = {
+  not_in_channel:
+    "This account isn't in that Slack channel, so nothing was posted. Join the channel in Slack. If you connected your own Slack app, type /invite and the app's name there.",
+};
+
 /** Slack signals failure as HTTP 200 with `{ ok: false, error }`, so every call must funnel through this to become an `ActionError`. */
 export function assertSlackOk<T extends SlackEnvelope>(data: T): T {
   if (data.ok) return data;
   const error = data.error ?? 'unknown_error';
   throw new ActionError({
     code: 'provider_error',
-    message: `Slack API error: ${error}`,
+    message: IN_WORDS[error] ?? `Slack API error: ${error}`,
     status: RETRYABLE_SLACK_ERRORS.has(error) ? 503 : 400,
     retryable: RETRYABLE_SLACK_ERRORS.has(error),
     detail: { provider: 'slack', error },
