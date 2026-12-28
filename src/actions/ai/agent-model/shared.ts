@@ -1,6 +1,14 @@
 import { ActionError } from '../../../core/errors';
-import { asRecord } from '../generate-text';
-import type { AgentConversationMessage, AgentToolCall, AgentUsage } from './types';
+import { type Ending, unfinished } from '../ending';
+import { asRecord } from '../json';
+import type {
+  AgentConversationMessage,
+  AgentModelRequest,
+  AgentModelResult,
+  AgentToolCall,
+  AgentToolChoice,
+  AgentUsage,
+} from './types';
 
 /** Cross-provider serialization helpers shared by the four adapters. */
 
@@ -11,6 +19,31 @@ export function throwNoTurn(label: string): never {
     message: `${label}: response did not contain a model turn`,
     retryable: false,
   });
+}
+
+/** Whether the turn answers tool results: a model may end it with nothing to add to them. */
+export function answersToolResults(req: AgentModelRequest | undefined): boolean {
+  return req?.messages.at(-1)?.role === 'tool';
+}
+
+/**
+ * The turn when it ended as a whole answer; one cut off or refused fails, so none of its calls runs. An empty one
+ * fails too unless `mayBeEmpty`, for a failed step is run again, and the tools with it.
+ */
+export function completedTurn(
+  label: string,
+  ending: Ending,
+  turn: AgentModelResult,
+  mayBeEmpty: boolean,
+): AgentModelResult {
+  const wrote = turn.toolCalls.length > 0 || Boolean(turn.text?.trim());
+  if (ending.kind === 'finished' && (wrote || mayBeEmpty)) return turn;
+  throw unfinished(label, ending, { wrote, canRaise: false });
+}
+
+/** The request's tool choice when it binds tools; with none bound there is nothing to choose. */
+export function boundToolChoice(req: AgentModelRequest): AgentToolChoice | undefined {
+  return req.tools.length > 0 ? req.toolChoice : undefined;
 }
 
 /** Per buffer message, the call a tool result answers and its index: the k-th result for an id answers the latest turn's k-th call holding it. */

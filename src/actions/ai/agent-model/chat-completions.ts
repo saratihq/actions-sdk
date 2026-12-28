@@ -1,7 +1,11 @@
 import type { JsonValue } from '../../../core/http/types';
-import { asArray, asRecord } from '../generate-text';
+import { chatCompletionEnding, chatContentText, firstChoice } from '../generate-text';
+import { asArray, asRecord } from '../json';
 import {
   answeredCalls,
+  answersToolResults,
+  boundToolChoice,
+  completedTurn,
   normalizeUsage,
   parseToolArguments,
   throwNoTurn,
@@ -15,10 +19,12 @@ import type {
   AgentModelResult,
 } from './types';
 
-/** The OpenAI / Mistral `/chat/completions` tool-calling shape — both APIs are identical here. */
+/** The OpenAI / Mistral `/chat/completions` tool-calling shape; only Mistral's content can be a list of chunks. */
+
+type ChatProvider = 'openai' | 'mistral';
 
 /** Serialize the buffer to chat-completions messages (system prepended). */
-function chatMessages(req: AgentModelRequest): JsonValue {
+function chatMessages(provider: ChatProvider, req: AgentModelRequest): JsonValue {
   const answered = answeredCalls(req.messages);
   const out: JsonValue[] = [];
   if (req.system) out.push({ role: 'system', content: req.system });
@@ -35,19 +41,20 @@ function chatMessages(req: AgentModelRequest): JsonValue {
         content: message.content,
       });
     } else {
-      out.push(assistantMessage(message));
+      out.push(assistantMessage(provider, message));
     }
   }
   return out;
 }
 
 /** An assistant turn → prose (or null) plus any `tool_calls` with JSON-string arguments. */
-function assistantMessage(message: AgentConversationMessage): JsonValue {
+function assistantMessage(provider: ChatProvider, message: AgentConversationMessage): JsonValue {
   const toolCalls = message.toolCalls ?? [];
+  const text = message.content ? message.content : null;
   return {
     role: 'assistant',
     // `content` must be present; null when the turn was purely tool calls.
-    content: message.content ? message.content : null,
+    content: message.replay?.provider === provider ? message.replay.content : text,
     ...(toolCalls.length > 0
       ? {
           tool_calls: toolCalls.map((call) => ({
@@ -60,10 +67,11 @@ function assistantMessage(message: AgentConversationMessage): JsonValue {
   };
 }
 
-function buildBody(req: AgentModelRequest): JsonValue {
+function buildBody(provider: ChatProvider, req: AgentModelRequest): JsonValue {
+  const toolChoice = boundToolChoice(req);
   return {
     model: req.model,
-    messages: chatMessages(req),
+    messages: chatMessages(provider, req),
     // Omit `tools` entirely when empty — OpenAI/Mistral 400 on an empty `tools` array.
     ...(req.tools.length > 0
       ? {
@@ -77,14 +85,16 @@ function buildBody(req: AgentModelRequest): JsonValue {
           })),
         }
       : {}),
+    ...(toolChoice ? { tool_choice: toolChoice } : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     ...(req.maxTokens !== undefined ? { max_tokens: req.maxTokens } : {}),
   };
 }
 
-function parseResponse(data: unknown): AgentModelResult {
-  const message = asRecord(asRecord(asArray(asRecord(data)?.choices)?.[0])?.message);
-  if (!message) throwNoTurn('openai-chat');
+function parseResponse(provider: ChatProvider, data: unknown, req?: AgentModelRequest): AgentModelResult {
+  const choice = firstChoice(data);
+  const message = asRecord(choice?.message);
+  if (!message) throwNoTurn(provider);
   const drafts: ToolCallDraft[] = [];
   for (const raw of asArray(message.tool_calls) ?? []) {
     const call = asRecord(raw);
@@ -95,18 +105,37 @@ function parseResponse(data: unknown): AgentModelResult {
     }
   }
   const toolCalls = uniqueToolCalls(drafts);
-  const text = typeof message.content === 'string' ? message.content : '';
+  const text = chatContentText(message.content);
   const usage = normalizeUsage(data, 'usage', 'prompt_tokens', 'completion_tokens', 'total_tokens');
-  return { ...(text ? { text } : {}), toolCalls, ...(usage ? { usage } : {}) };
+  const thought = asArray(message.content)?.some((chunk) => asRecord(chunk)?.type === 'thinking') ?? false;
+  const replay = thought ? { provider, content: message.content as JsonValue } : undefined;
+  const turn: AgentModelResult = {
+    ...(text ? { text } : {}),
+    toolCalls,
+    ...(usage ? { usage } : {}),
+    ...(replay ? { replay } : {}),
+  };
+  const mayBeEmpty = choice?.finish_reason === 'stop' && answersToolResults(req);
+  return completedTurn(provider, chatCompletionEnding(data), turn, mayBeEmpty);
 }
 
-/** Build a chat-completions adapter for a given endpoint (OpenAI vs Mistral differ only in URL). */
-function chatCompletionsAdapter(url: string): AgentModelAdapter {
-  return { buildUrl: () => url, buildBody, parseResponse };
+/** Build one provider's chat-completions adapter. */
+function chatCompletionsAdapter(provider: ChatProvider, url: string): AgentModelAdapter {
+  return {
+    buildUrl: () => url,
+    buildBody: (req) => buildBody(provider, req),
+    parseResponse: (data, req) => parseResponse(provider, data, req),
+  };
 }
 
 /** OpenAI Chat Completions tool-aware adapter. */
-export const openaiAgentAdapter = chatCompletionsAdapter('https://api.openai.com/v1/chat/completions');
+export const openaiAgentAdapter = chatCompletionsAdapter(
+  'openai',
+  'https://api.openai.com/v1/chat/completions',
+);
 
 /** Mistral Chat Completions tool-aware adapter (same wire shape as OpenAI). */
-export const mistralAgentAdapter = chatCompletionsAdapter('https://api.mistral.ai/v1/chat/completions');
+export const mistralAgentAdapter = chatCompletionsAdapter(
+  'mistral',
+  'https://api.mistral.ai/v1/chat/completions',
+);
