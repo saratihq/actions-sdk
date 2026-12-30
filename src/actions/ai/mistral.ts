@@ -19,7 +19,7 @@ export const mistralGenerateText = makeGenerateText({
   defaultModel: 'mistral-large-latest',
   models: ['mistral-large-latest', 'mistral-small-latest', 'open-mistral-nemo'],
   buildUrl: () => 'https://api.mistral.ai/v1/chat/completions',
-  buildBody: chatCompletionBody,
+  buildBody: (input) => ({ ...chatCompletionBody(input), max_tokens: input.maxTokens }),
   extractText: (data) => extractChatCompletionText(data, 'mistral'),
   extractUsage: (data) => usageField(data, 'usage'),
 });

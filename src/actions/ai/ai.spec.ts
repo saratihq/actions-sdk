@@ -47,7 +47,7 @@ describe('openai.generate_text', () => {
       model: string;
       messages: Array<{ role: string; content: string }>;
       temperature: number;
-      max_tokens: number;
+      max_completion_tokens: number;
       response_format?: { type: string };
     };
     expect(body.model).toBe('gpt-4o-mini');
@@ -56,7 +56,7 @@ describe('openai.generate_text', () => {
       { role: 'user', content: 'Say hi' },
     ]);
     expect(body.temperature).toBe(0.2);
-    expect(body.max_tokens).toBe(256);
+    expect(body.max_completion_tokens).toBe(256);
     expect(body.response_format).toBeUndefined();
   });
 
@@ -69,12 +69,12 @@ describe('openai.generate_text', () => {
     });
     const body = transport.requests[0]!.body as {
       messages: Array<{ role: string }>;
-      max_tokens: number;
+      max_completion_tokens: number;
       response_format?: { type: string };
     };
     expect(body.response_format).toEqual({ type: 'json_object' });
     expect(body.messages).toEqual([{ role: 'user', content: 'JSON please' }]);
-    expect(body.max_tokens).toBe(1024);
+    expect(body.max_completion_tokens).toBe(1024);
   });
 
   it.each(['', ' '])(
@@ -89,7 +89,7 @@ describe('openai.generate_text', () => {
       expect(transport.requests[0]!.body).toEqual({
         model: 'gpt-4o',
         messages: [{ role: 'user', content: 'x' }],
-        max_tokens: 1024,
+        max_completion_tokens: 1024,
       });
     },
   );

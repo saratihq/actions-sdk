@@ -30,7 +30,7 @@ liveDescribe('ai — live generate_text via direct transport', () => {
       const out = await openaiGenerateText.execute({
         auth,
         http,
-        props: { prompt: 'Reply with the single word: pong', model: 'gpt-4o-mini', maxTokens: 16 },
+        props: { prompt: 'Reply with the single word: pong', model: 'gpt-6-luna', maxTokens: 16 },
       });
       nonEmpty(out.text);
       console.log(`live: openai.generate_text → "${out.text.slice(0, 40)}"`);
